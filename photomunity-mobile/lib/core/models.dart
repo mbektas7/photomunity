@@ -815,8 +815,9 @@ class MessageQuote {
       preview = _opt(j['preview']);
   final String id;
   final String senderId;
-  final String kind; // text | photo | image | gif | location
+  final String kind; // text | photo | image | gif | location | deleted (alıntılanan mesaj herkesten silindi)
   final String? preview;
+  bool get deleted => kind == 'deleted';
 }
 
 class GifItem {
@@ -887,7 +888,7 @@ class ChatMessage {
        createdAt = DateTime.now(),
        sendState = 'sending';
 
-  ChatMessage._copy(ChatMessage m, this.reactions, {String? state, bool keepState = true})
+  ChatMessage._copy(ChatMessage m, this.reactions, {String? state, bool keepState = true, MessageQuote? replyTo})
     : sendState = keepState ? m.sendState : state,
       payload = m.payload,
       id = m.id,
@@ -896,12 +897,13 @@ class ChatMessage {
       body = m.body,
       photo = m.photo,
       location = m.location,
-      replyTo = m.replyTo,
+      replyTo = replyTo ?? m.replyTo,
       image = m.image,
       gif = m.gif,
       createdAt = m.createdAt;
 
   ChatMessage withReactions(List<Reaction> r) => ChatMessage._copy(this, r);
+  ChatMessage withReplyTo(MessageQuote q) => ChatMessage._copy(this, reactions, replyTo: q);
   ChatMessage withSendState(String? state) => ChatMessage._copy(this, reactions, state: state, keepState: false);
 
   /// null: gönderildi · 'sending': gidiyor · 'failed': gidemedi (yeniden denenebilir)

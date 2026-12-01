@@ -622,6 +622,16 @@ final realtimeProvider = Provider<RealtimeService>((ref) {
       }
     } else if (e['type'] == 'read' && cid != null) {
       ref.invalidate(conversationProvider(cid));
+    } else if (e['type'] == 'messages_deleted' && cid != null) {
+      // Mesajlar herkesten silindi: açık sohbetten çıkar, listedeki önizlemeyi ve sayaçları tazele
+      if (MessagesController.open.contains(cid)) {
+        ref
+            .read(messagesProvider(cid).notifier)
+            .removeIds(((e['ids'] as List?) ?? const []).cast<String>());
+      }
+      ref.invalidate(conversationsProvider);
+      ref.invalidate(messageUnreadProvider);
+      ref.invalidate(conversationProvider(cid));
     }
   });
   // Arka plandan dönünce bağlantıyı hemen tazele (iOS soketi askıya alır)
@@ -830,6 +840,49 @@ class MessagesController extends Notifier<MessagesState> {
   void removeLocal(String localId) {
     if (!ref.mounted) return;
     _set([for (final x in state.items) if (x.id != localId) x]);
+  }
+
+  /// Herkesten silinen mesajları çıkarır (WebSocket olayı ya da kendi isteğimiz).
+  /// Bunları alıntılayan mesajların alıntısı "Bu mesaj silindi" olur.
+  void removeIds(Iterable<String> ids) {
+    if (!ref.mounted) return;
+    final gone = ids.toSet();
+    if (gone.isEmpty) return;
+    _set([
+      for (final x in state.items)
+        if (!gone.contains(x.id))
+          x.replyTo != null && gone.contains(x.replyTo!.id) && !x.replyTo!.deleted
+              ? x.withReplyTo(MessageQuote(id: x.replyTo!.id, senderId: x.replyTo!.senderId, kind: 'deleted'))
+              : x,
+    ]);
+  }
+
+  /// Kendi mesajlarımı herkesten siler. İyimser: hemen kaybolur, hata olursa geri gelir (hata yeniden fırlatılır).
+  /// Henüz gitmemiş (yerel) mesajlar yalnızca listeden çıkarılır, sunucuya istek gitmez.
+  Future<void> deleteForEveryone(List<ChatMessage> msgs) async {
+    if (!ref.mounted || msgs.isEmpty) return;
+    final api = ref.read(apiProvider);
+    final gone = {for (final m in msgs) m.id};
+    _set([for (final x in state.items) if (!gone.contains(x.id)) x]);
+    final remote = msgs.where((m) => !m.isLocal).toList();
+    // Sunucu tek istekte en çok 100 mesaj kabul eder
+    var done = 0;
+    try {
+      while (done < remote.length) {
+        final chunk = remote.skip(done).take(100).map((m) => m.id).toList();
+        await api.post<dynamic>('/conversations/$conversationId/messages/delete', {'ids': chunk});
+        done += chunk.length;
+      }
+      removeIds(remote.map((m) => m.id));
+    } catch (_) {
+      if (ref.mounted) {
+        removeIds(remote.take(done).map((m) => m.id));
+        final have = {for (final x in state.items) x.id};
+        final back = remote.skip(done).where((m) => !have.contains(m.id));
+        _set([...state.items, ...back]..sort((a, b) => a.createdAt.compareTo(b.createdAt)));
+      }
+      rethrow;
+    }
   }
 }
 

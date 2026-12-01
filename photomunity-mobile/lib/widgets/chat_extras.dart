@@ -43,6 +43,7 @@ String quoteText(L10n t, MessageQuote q) => switch (q.kind) {
   'image' || 'photo' => q.preview ?? t('messages.photo'),
   'gif' => q.preview ?? 'GIF',
   'location' => q.preview ?? t('messages.location'),
+  'deleted' => t('messages.deleted_quote'),
   _ => q.preview ?? '',
 };
 
@@ -53,10 +54,14 @@ class QuoteBlock extends StatelessWidget {
     required this.name,
     required this.text,
     required this.onDark,
+    this.deleted = false,
   });
   final String name;
   final String text;
   final bool onDark;
+
+  /// Alıntılanan mesaj herkesten silindi: metin italik ve soluk.
+  final bool deleted;
 
   @override
   Widget build(BuildContext context) {
@@ -83,7 +88,9 @@ class QuoteBlock extends StatelessWidget {
             text,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: font(13, color: fg.withValues(alpha: 0.85)),
+            style: deleted
+                ? font(13, color: fg.withValues(alpha: 0.6)).copyWith(fontStyle: FontStyle.italic)
+                : font(13, color: fg.withValues(alpha: 0.85)),
           ),
         ],
       ),
@@ -144,13 +151,15 @@ class ReactionPills extends StatelessWidget {
 }
 
 /// Uzun basınca: bulanık arka plan, tepki çubuğu, mesaj ve eylem menüsü.
-/// Seçilen eylemi döner: reply, copy, report ya da `react:<emoji>`.
+/// Seçilen eylemi döner: reply, copy, report, select, delete ya da `react:<emoji>`.
+/// [canDelete]: kendi mesajım; "Seç" (çoklu seçim) ve "Sil" (herkesten) görünür.
 Future<String?> showMessageMenu(
   BuildContext context, {
   required Widget preview,
   required bool mine,
   required bool canCopy,
   String? myReaction,
+  bool canDelete = false,
 }) {
   final t = L10n.of(context);
   return showGeneralDialog<String>(
@@ -239,6 +248,12 @@ Future<String?> showMessageMenu(
                         if (!mine) ...[
                           Divider(height: 1, color: p.line),
                           item('report', t('report.button'), LucideIcons.flag, danger: true),
+                        ],
+                        if (mine && canDelete) ...[
+                          Divider(height: 1, color: p.line),
+                          item('select', t('messages.select'), LucideIcons.circleCheck),
+                          Divider(height: 1, color: p.line),
+                          item('delete', t('messages.delete'), LucideIcons.trash2, danger: true),
                         ],
                       ],
                     ),

@@ -278,6 +278,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   ChatMessage? _replyTo; // alıntıyla cevaplanan mesaj
   final _focus = FocusNode();
   String? _lastReadFor;
+  // Çoklu seçim (herkesten silme): yalnız kendi mesajlarım seçilebilir
+  bool _selecting = false;
+  final _selected = <String>{};
 
   @override
   void initState() {
@@ -359,11 +362,34 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ref.invalidate(conversationProvider(cid));
       }
     } catch (e) {
+      if (e is ApiException && e.code == 'message_profanity') return _rejectProfanity(cid, local);
       ctrl.setLocalState(local.id, 'failed');
       // Sınır ya da engel gibi kalıcı hatalarda sebebi göster; ağ hatası baloncuktan anlaşılır
       if (mounted && e is ApiException && e.status >= 400 && e.status < 500) toast(context, errorText(context, e));
     }
   }
+
+  /// Küfür/hakaret engeli: bekleyen baloncuk kalkar ("tekrar dene" anlamsız), metin düzeltilsin diye
+  /// yazma kutusuna geri konur, alıntı varsa geri gelir.
+  void _rejectProfanity(String cid, ChatMessage local) {
+    ref.read(messagesProvider(cid).notifier).removeLocal(local.id);
+    if (!mounted) return;
+    final body = local.body;
+    if (body != null && _text.text.trim().isEmpty) {
+      _text.value = TextEditingValue(text: body, selection: TextSelection.collapsed(offset: body.length));
+    }
+    final q = local.replyTo;
+    if (q != null && _replyTo == null) {
+      final orig = ref.read(messagesProvider(cid)).items.where((x) => x.id == q.id).firstOrNull;
+      if (orig != null) setState(() => _replyTo = orig);
+    }
+    _focus.requestFocus();
+    toast(context, L10n.of(context)('messages.profanity'));
+  }
+
+  String _errText(Object e) => ApiException.from(e).code == 'message_profanity'
+      ? L10n.of(context)('messages.profanity')
+      : errorText(context, e);
 
   /// Gidemeyen mesaja dokununca: tekrar dene ya da sil.
   Future<void> _failedMenu(String cid, ChatMessage m) async {
@@ -426,7 +452,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       if (mounted && _replyTo?.id == reply?.id) setState(() => _replyTo = null);
     } catch (e) {
       if (isText && _text.text.isEmpty) _text.text = draft;
-      if (mounted) toast(context, errorText(context, e));
+      if (mounted) toast(context, _errText(e));
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -485,6 +511,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       mine: mine,
       canCopy: m.body != null,
       myReaction: myReaction,
+      canDelete: mine,
     );
     if (!mounted || action == null) return;
     if (action.startsWith('react:')) {
@@ -495,8 +522,113 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       await copyText(context, m.body!);
     } else if (action == 'report') {
       await reportContent(context, ref, 'message', m.id);
+    } else if (action == 'select') {
+      _startSelection(m);
+    } else if (action == 'delete') {
+      await _deleteMessages(m.conversationId, [m]);
     }
   }
+
+  /// Seçilebilir: kendi mesajım ve şu an gönderilmiyor (gidemeyenler yerelden silinir).
+  bool _canSelect(ChatMessage m, String? meId) => m.senderId == meId && m.sendState != 'sending';
+
+  void _startSelection(ChatMessage m) {
+    HapticFeedback.selectionClick();
+    _focus.unfocus();
+    setState(() {
+      _selecting = true;
+      _gifOpen = false;
+      _selected
+        ..clear()
+        ..add(m.id);
+    });
+  }
+
+  void _toggleSelected(ChatMessage m) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (!_selected.remove(m.id)) _selected.add(m.id);
+      if (_selected.isEmpty) _selecting = false;
+    });
+  }
+
+  void _exitSelection() => setState(() {
+    _selecting = false;
+    _selected.clear();
+  });
+
+  Future<bool> _confirmDelete(int n) async {
+    final t = L10n.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(n == 1 ? t('messages.delete_confirm_one') : t('messages.delete_confirm_many', {'count': n})),
+        content: Text(t(n == 1 ? 'messages.delete_hint_one' : 'messages.delete_hint_many')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(t('common.cancel'))),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: c.palette.danger),
+            onPressed: () => Navigator.pop(c, true),
+            child: Text(t('messages.delete')),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  /// Herkesten sil (onaydan sonra). İyimser: hemen kaybolur, hata olursa geri gelir.
+  Future<void> _deleteMessages(String cid, List<ChatMessage> msgs) async {
+    if (msgs.isEmpty || !await _confirmDelete(msgs.length) || !mounted) return;
+    HapticFeedback.mediumImpact();
+    final ids = {for (final m in msgs) m.id};
+    setState(() {
+      _selecting = false;
+      _selected.clear();
+      if (ids.contains(_replyTo?.id)) _replyTo = null;
+    });
+    try {
+      await ref.read(messagesProvider(cid).notifier).deleteForEveryone(msgs);
+    } catch (e) {
+      if (mounted) toast(context, L10n.of(context)('messages.delete_failed'));
+    }
+    if (!mounted) return;
+    ref.invalidate(conversationsProvider);
+    ref.invalidate(conversationProvider(cid));
+  }
+
+  /// Seçim modunun üst çubuğu: "N seçildi", kapat ve sil.
+  PreferredSizeWidget _selectionBar(Conversation? c, List<ChatMessage> selected) {
+    final t = L10n.of(context);
+    final p = context.palette;
+    return AppBar(
+      backgroundColor: p.surface,
+      toolbarHeight: 66,
+      leading: IconButton(
+        tooltip: t('messages.select_close'),
+        onPressed: _exitSelection,
+        icon: const Icon(LucideIcons.x),
+      ),
+      titleSpacing: 0,
+      title: Text(t('messages.selected', {'count': selected.length}), style: font(17, weight: 700, color: p.ink)),
+      actions: [
+        IconButton(
+          tooltip: t('messages.delete_selected'),
+          onPressed: selected.isEmpty || c == null ? null : () => _deleteMessages(c.id, selected),
+          icon: Icon(LucideIcons.trash2, color: selected.isEmpty ? p.inkSubtle : p.danger),
+        ),
+        const SizedBox(width: 8),
+      ],
+    );
+  }
+
+  Widget _selectable(ChatMessage m, String? meId, UserCard other) => _Selectable(
+    selectable: _canSelect(m, meId),
+    selected: _selected.contains(m.id),
+    dim: m.senderId != meId,
+    onTap: () => _toggleSelected(m),
+    child: _Bubble(m: m, mine: m.senderId == meId, meId: meId, otherName: other.displayName),
+  );
 
   Future<void> _react(ChatMessage m, String emoji, String? meId) async {
     if (meId == null) return;
@@ -628,265 +760,273 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         c?.otherLastReadAt != null &&
         !c!.otherLastReadAt!.isBefore(last.createdAt);
     final requestToMe = c != null && c.status == 'request' && c.isRequestToMe;
+    // Gerçek zamanlı silinenler seçimden düşer
+    final selectedMsgs = _selecting ? items.where((m) => _selected.contains(m.id)).toList() : const <ChatMessage>[];
 
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: context.palette.surface,
-        toolbarHeight: 66,
-        titleSpacing: 0,
-        title: InkWell(
-          onTap: () => context.push('/u/${other.username}'),
-          child: Row(
-            children: [
-              Avatar(name: other.displayName, url: other.avatarUrl, size: 40),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      other.displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: font(17, weight: 700, color: p.ink),
-                    ),
-                    Text('@${other.username}', style: font(13.5, color: p.inkMuted)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          if (c != null)
-            PopupMenuButton<String>(
-              onSelected: (v) => _act(v, other),
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                  value: 'block',
-                  child: Text(t('messages.block'), style: font(15, color: p.danger)),
+    return PopScope(
+      canPop: !_selecting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _selecting) _exitSelection();
+      },
+      child: Scaffold(
+        appBar: _selecting ? _selectionBar(c, selectedMsgs) : AppBar(
+          backgroundColor: context.palette.surface,
+          toolbarHeight: 66,
+          titleSpacing: 0,
+          title: InkWell(
+            onTap: () => context.push('/u/${other.username}'),
+            child: Row(
+              children: [
+                Avatar(name: other.displayName, url: other.avatarUrl, size: 40),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        other.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: font(17, weight: 700, color: p.ink),
+                      ),
+                      Text('@${other.username}', style: font(13.5, color: p.inkMuted)),
+                    ],
+                  ),
                 ),
               ],
             ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Expanded(
-            child: items.isEmpty && c == null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(32),
-                      child: Text(
-                        t('messages.new_hint', {'name': other.displayName}),
-                        textAlign: TextAlign.center,
-                        style: font(14.5, height: 1.5, color: p.inkMuted),
-                      ),
-                    ),
-                  )
-                : ListView.builder(
-                    controller: _scroll,
-                    reverse: true, // en yeni mesaj altta; klavye açılınca liste doğal olarak yukarı kayar
-                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-                    itemCount: items.length + (seen ? 1 : 0),
-                    itemBuilder: (_, i) {
-                      if (seen && i == 0) {
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 4, top: 2),
-                          child: Text(
-                            t('messages.seen'),
-                            textAlign: TextAlign.right,
-                            style: font(11, color: p.inkMuted),
-                          ),
-                        );
-                      }
-                      final idx = items.length - 1 - (i - (seen ? 1 : 0));
-                      final m = items[idx];
-                      final prev = idx > 0 ? items[idx - 1] : null;
-                      final newDay = prev == null || !DateUtils.isSameDay(prev.createdAt, m.createdAt);
-                      return Column(
-                        children: [
-                          if (newDay)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                              child: Text(_day(m.createdAt, locale), style: font(13, weight: 600, color: p.inkMuted)),
-                            ),
-                          _Swipe(
-                            onReply: m.isLocal ? null : () => _startReply(m),
-                            child: GestureDetector(
-                              onTap: m.sendState == 'failed' && widget.conversationId != null
-                                  ? () => _failedMenu(widget.conversationId!, m)
-                                  : null,
-                              onLongPress: m.removed || m.isLocal
-                                  ? null
-                                  : () {
-                                      HapticFeedback.mediumImpact();
-                                      _messageMenu(m, me?.id, other);
-                                    },
-                              child: _Bubble(
-                                m: m,
-                                mine: m.senderId == me?.id,
-                                meId: me?.id,
-                                otherName: other.displayName,
-                                onReact: (e) => _react(m, e, me?.id),
-                              ),
-                            ),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
           ),
-          if (requestToMe)
-            Container(
-              margin: EdgeInsets.fromLTRB(12, 0, 12, 12 + MediaQuery.paddingOf(context).bottom),
-              padding: const EdgeInsets.all(Space.s4),
-              decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(Radii.card)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(t('messages.request_from', {'name': other.displayName}), style: font(15, color: p.ink)),
-                  const SizedBox(height: 4),
-                  Text(t('messages.request_hint'), style: font(13, height: 1.4, color: p.inkMuted)),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton(onPressed: () => _act('accept', other), child: Text(t('messages.accept'))),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: FilledButton(
-                          style: FilledButton.styleFrom(backgroundColor: p.surface2, foregroundColor: p.ink),
-                          onPressed: () => _act('decline', other),
-                          child: Text(t('messages.decline')),
-                        ),
-                      ),
-                    ],
+          actions: [
+            if (c != null)
+              PopupMenuButton<String>(
+                onSelected: (v) => _act(v, other),
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 'block',
+                    child: Text(t('messages.block'), style: font(15, color: p.danger)),
                   ),
                 ],
               ),
-            )
-          else
-            SafeArea(
-              top: false,
-              bottom: !_gifOpen,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+          ],
+        ),
+        body: Column(
+          children: [
+            Expanded(
+              child: items.isEmpty && c == null
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(32),
+                        child: Text(
+                          t('messages.new_hint', {'name': other.displayName}),
+                          textAlign: TextAlign.center,
+                          style: font(14.5, height: 1.5, color: p.inkMuted),
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      controller: _scroll,
+                      reverse: true, // en yeni mesaj altta; klavye açılınca liste doğal olarak yukarı kayar
+                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                      itemCount: items.length + (seen ? 1 : 0),
+                      itemBuilder: (_, i) {
+                        if (seen && i == 0) {
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 4, top: 2),
+                            child: Text(
+                              t('messages.seen'),
+                              textAlign: TextAlign.right,
+                              style: font(11, color: p.inkMuted),
+                            ),
+                          );
+                        }
+                        final idx = items.length - 1 - (i - (seen ? 1 : 0));
+                        final m = items[idx];
+                        final prev = idx > 0 ? items[idx - 1] : null;
+                        final newDay = prev == null || !DateUtils.isSameDay(prev.createdAt, m.createdAt);
+                        return Column(
+                          children: [
+                            if (newDay)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 10),
+                                child: Text(_day(m.createdAt, locale), style: font(13, weight: 600, color: p.inkMuted)),
+                              ),
+                            _Swipe(
+                              onReply: m.isLocal || _selecting ? null : () => _startReply(m),
+                              child: _selecting ? _selectable(m, me?.id, other) : GestureDetector(
+                                onTap: m.sendState == 'failed' && widget.conversationId != null
+                                    ? () => _failedMenu(widget.conversationId!, m)
+                                    : null,
+                                onLongPress: m.removed || m.isLocal
+                                    ? null
+                                    : () {
+                                        HapticFeedback.mediumImpact();
+                                        _messageMenu(m, me?.id, other);
+                                      },
+                                child: _Bubble(
+                                  m: m,
+                                  mine: m.senderId == me?.id,
+                                  meId: me?.id,
+                                  otherName: other.displayName,
+                                  onReact: (e) => _react(m, e, me?.id),
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+            ),
+            if (requestToMe)
+              Container(
+                margin: EdgeInsets.fromLTRB(12, 0, 12, 12 + MediaQuery.paddingOf(context).bottom),
+                padding: const EdgeInsets.all(Space.s4),
+                decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(Radii.card)),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (c != null && c.status == 'request' && !c.isRequestToMe)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 0, 0, 6),
-                        child: Text(t('messages.pending_hint'), style: font(12, color: p.inkMuted)),
-                      ),
-                    if (_replyTo != null)
-                      ReplyChip(
-                        title: t('messages.replying_to', {
-                          'name': _replyTo!.senderId == me?.id ? t('messages.you') : other.displayName,
-                        }),
-                        text:
-                            _replyTo!.body ??
-                            (_replyTo!.gif != null
-                                ? 'GIF'
-                                : _replyTo!.location != null
-                                ? t('messages.location')
-                                : t('messages.photo')),
-                        onClose: () => setState(() => _replyTo = null),
-                      ),
-                    if (_uploading)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Row(
-                          children: [
-                            const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-                            const SizedBox(width: 10),
-                            Text(t('messages.uploading'), style: font(13, color: p.inkMuted)),
-                          ],
-                        ),
-                      ),
+                    Text(t('messages.request_from', {'name': other.displayName}), style: font(15, color: p.ink)),
+                    const SizedBox(height: 4),
+                    Text(t('messages.request_hint'), style: font(13, height: 1.4, color: p.inkMuted)),
+                    const SizedBox(height: 12),
                     Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        RoundIconButton(
-                          icon: LucideIcons.plus,
-                          label: t('messages.attach'),
-                          color: p.surface,
-                          onPressed: _sending || _uploading ? null : _attach,
-                        ),
-                        const SizedBox(width: 6),
                         Expanded(
-                          child: TextField(
-                            controller: _text,
-                            focusNode: _focus,
-                            onTap: () {
-                              if (_gifOpen) setState(() => _gifOpen = false);
-                            },
-                            minLines: 1,
-                            maxLines: 5,
-                            maxLength: 4000,
-                            textCapitalization: TextCapitalization.sentences,
-                            decoration: InputDecoration(
-                              hintText: t('messages.placeholder'),
-                              counterText: '',
-                              suffixIcon: IconButton(
-                                tooltip: t('messages.emoji_gif'),
-                                onPressed: _sending ? null : _toggleGifs,
-                                icon: Icon(_gifOpen ? LucideIcons.keyboard : LucideIcons.smile, size: 22, color: p.ink),
-                              ),
-                              isDense: true,
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(22),
-                                borderSide: BorderSide.none,
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(22),
-                                borderSide: BorderSide.none,
-                              ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(22),
-                                borderSide: BorderSide(color: p.accent, width: 1.6),
-                              ),
-                            ),
-                          ),
+                          child: FilledButton(onPressed: () => _act('accept', other), child: Text(t('messages.accept'))),
                         ),
-                        const SizedBox(width: 6),
-                        ValueListenableBuilder(
-                          valueListenable: _text,
-                          builder: (_, v, _) => IconButton.filled(
-                            tooltip: t('messages.send'),
-                            onPressed: v.text.trim().isEmpty || _sending ? null : () => _send({'body': v.text.trim()}),
-                            style: IconButton.styleFrom(
-                              backgroundColor: p.accent,
-                              foregroundColor: p.accentInk,
-                              disabledBackgroundColor: p.accent.withValues(alpha: 0.4),
-                              disabledForegroundColor: p.accentInk,
-                              minimumSize: const Size(46, 46),
-                            ),
-                            icon: const Icon(LucideIcons.send, size: 22),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FilledButton(
+                            style: FilledButton.styleFrom(backgroundColor: p.surface2, foregroundColor: p.ink),
+                            onPressed: () => _act('decline', other),
+                            child: Text(t('messages.decline')),
                           ),
                         ),
                       ],
                     ),
                   ],
                 ),
+              )
+            else
+              SafeArea(
+                top: false,
+                bottom: !_gifOpen,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (c != null && c.status == 'request' && !c.isRequestToMe)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 0, 0, 6),
+                          child: Text(t('messages.pending_hint'), style: font(12, color: p.inkMuted)),
+                        ),
+                      if (_replyTo != null)
+                        ReplyChip(
+                          title: t('messages.replying_to', {
+                            'name': _replyTo!.senderId == me?.id ? t('messages.you') : other.displayName,
+                          }),
+                          text:
+                              _replyTo!.body ??
+                              (_replyTo!.gif != null
+                                  ? 'GIF'
+                                  : _replyTo!.location != null
+                                  ? t('messages.location')
+                                  : t('messages.photo')),
+                          onClose: () => setState(() => _replyTo = null),
+                        ),
+                      if (_uploading)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Row(
+                            children: [
+                              const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                              const SizedBox(width: 10),
+                              Text(t('messages.uploading'), style: font(13, color: p.inkMuted)),
+                            ],
+                          ),
+                        ),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          RoundIconButton(
+                            icon: LucideIcons.plus,
+                            label: t('messages.attach'),
+                            color: p.surface,
+                            onPressed: _sending || _uploading ? null : _attach,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: TextField(
+                              controller: _text,
+                              focusNode: _focus,
+                              onTap: () {
+                                if (_gifOpen) setState(() => _gifOpen = false);
+                              },
+                              minLines: 1,
+                              maxLines: 5,
+                              maxLength: 4000,
+                              textCapitalization: TextCapitalization.sentences,
+                              decoration: InputDecoration(
+                                hintText: t('messages.placeholder'),
+                                counterText: '',
+                                suffixIcon: IconButton(
+                                  tooltip: t('messages.emoji_gif'),
+                                  onPressed: _sending ? null : _toggleGifs,
+                                  icon: Icon(_gifOpen ? LucideIcons.keyboard : LucideIcons.smile, size: 22, color: p.ink),
+                                ),
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(22),
+                                  borderSide: BorderSide.none,
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(22),
+                                  borderSide: BorderSide.none,
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(22),
+                                  borderSide: BorderSide(color: p.accent, width: 1.6),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          ValueListenableBuilder(
+                            valueListenable: _text,
+                            builder: (_, v, _) => IconButton.filled(
+                              tooltip: t('messages.send'),
+                              onPressed: v.text.trim().isEmpty || _sending ? null : () => _send({'body': v.text.trim()}),
+                              style: IconButton.styleFrom(
+                                backgroundColor: p.accent,
+                                foregroundColor: p.accentInk,
+                                disabledBackgroundColor: p.accent.withValues(alpha: 0.4),
+                                disabledForegroundColor: p.accentInk,
+                                minimumSize: const Size(46, 46),
+                              ),
+                              icon: const Icon(LucideIcons.send, size: 22),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            ),
-          if (_gifOpen && !requestToMe)
-            Padding(
-              padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
-              child: GifPanel(
-                onPick: (g) {
-                  setState(() => _gifOpen = false);
-                  _send({
-                    'gif': {'id': g.id, 'kind': g.kind},
-                  }, gif: g);
-                },
+            if (_gifOpen && !requestToMe)
+              Padding(
+                padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
+                child: GifPanel(
+                  onPick: (g) {
+                    setState(() => _gifOpen = false);
+                    _send({
+                      'gif': {'id': g.id, 'kind': g.kind},
+                    }, gif: g);
+                  },
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -898,6 +1038,69 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       return locale == 'tr' ? 'Dün' : 'Yesterday';
     }
     return DateFormat.yMMMMd(locale).format(d);
+  }
+}
+
+/// Seçim modunda bir mesaj satırı: solda seçim işareti, seçiliyse vurgulu zemin.
+/// Seçilemeyen (karşı tarafın) mesajlar soluk durur, dokunma bir şey yapmaz.
+class _Selectable extends StatelessWidget {
+  const _Selectable({
+    required this.child,
+    required this.selectable,
+    required this.selected,
+    required this.dim,
+    required this.onTap,
+  });
+  final Widget child;
+  final bool selectable;
+  final bool selected;
+  final bool dim;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: selectable ? onTap : null,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        margin: const EdgeInsets.symmetric(vertical: 1),
+        decoration: BoxDecoration(
+          color: selected ? p.accent.withValues(alpha: 0.12) : Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 34,
+              child: selectable
+                  ? Semantics(
+                      checked: selected,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 150),
+                        width: 22,
+                        height: 22,
+                        margin: const EdgeInsets.only(left: 4),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: selected ? p.accent : Colors.transparent,
+                          border: Border.all(color: selected ? p.accent : p.inkSubtle, width: 2),
+                        ),
+                        child: selected ? Icon(LucideIcons.check, size: 14, color: p.accentInk) : null,
+                      ),
+                    )
+                  : null,
+            ),
+            Expanded(
+              child: IgnorePointer(
+                child: Opacity(opacity: dim ? 0.45 : 1, child: child),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -993,6 +1196,7 @@ class _Bubble extends StatelessWidget {
             name: q.senderId == meId ? t('messages.you') : otherName,
             text: quoteText(t, q),
             onDark: mine && (m.body != null),
+            deleted: q.deleted,
           );
     // Alıntı, metin varsa metin baloncuğunun içinde; yoksa medyanın üstünde ayrı durur
     final quoteAboveMedia = quote != null && m.body == null;
