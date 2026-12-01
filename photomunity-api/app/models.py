@@ -523,6 +523,8 @@ class Message(Base):
     # GIPHY GIF ya da çıkartması: {"id","kind","url","width","height"}
     gif: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, server_default=func.now(), index=True)
+    # Gönderen "herkesten sil" dedi: iki taraf da görmez. İçerik silinir; yalnız şikâyet edilmiş mesajda denetim için kalır.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     photo: Mapped["Photo | None"] = relationship(lazy="raise")
 

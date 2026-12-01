@@ -711,8 +711,16 @@ class MessageOut(BaseModel):
 class MessageQuote(BaseModel):
     id: uuid.UUID
     sender_id: uuid.UUID
-    kind: str  # text | photo | image | gif | location
+    kind: str  # text | photo | image | gif | location | deleted
     preview: str | None
+
+
+class MessagesDeleteIn(BaseModel):
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
+
+
+class MessagesDeletedOut(BaseModel):
+    ids: list[uuid.UUID]
 
 
 class GifOut(BaseModel):

@@ -15,12 +15,14 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.errors import AppError, request_locale
 from app.core.security import as_aware, decode_token, utcnow
-from app.models import Block, Conversation, ConversationRead, Message, MessageReaction, Photo, PhotoStatus, User
+from app.models import Block, Conversation, ConversationRead, Message, MessageReaction, Photo, PhotoStatus, Report, User
 from app.schemas import (
-    ConversationOut, GifOut, ImageVariant, LocationIn, MessageIn, MessageOut, MessagePage, MessageQuote, ReactionIn,
+    ConversationOut, GifOut, ImageVariant, LocationIn, MessageIn, MessageOut, MessagePage, MessageQuote, MessagesDeleteIn,
+    MessagesDeletedOut, ReactionIn,
     ReactionOut, StartConversationIn, UserCard,
 )
 from app.services import giphy, storage
+from app.services.profanity import contains_profanity
 from app.services.moderation import moderate
 from app.services.profile_images import ProfileImageError, process_news_image
 from app.services.notifications import deliver as notify_deliver, notify, push_direct
@@ -51,6 +53,8 @@ async def _conversation(db: AsyncSession, cid: uuid.UUID, user: User) -> Convers
 
 
 def _kind(m: Message) -> str:
+    if m.deleted_at is not None:
+        return "deleted"
     if m.image:
         return "image"
     if m.gif:
@@ -84,7 +88,8 @@ async def _message_outs(db: AsyncSession, messages: list[Message], viewer: User)
             id=m.id, conversation_id=m.conversation_id, sender_id=m.sender_id, body=m.body, created_at=m.created_at,
             photo=cards.get(m.photo_id) if m.photo_id else None,
             location=LocationIn(latitude=m.latitude, longitude=m.longitude, name=m.location_name) if m.latitude is not None else None,
-            reply_to=MessageQuote(id=q.id, sender_id=q.sender_id, kind=_kind(q), preview=(q.body or "")[:140] or None) if q else None,
+            reply_to=MessageQuote(id=q.id, sender_id=q.sender_id, kind=_kind(q),
+                                  preview=None if q.deleted_at else (q.body or "")[:140] or None) if q else None,
             image=ImageVariant(url=storage.public_url(m.image["key"]), width=m.image["width"], height=m.image["height"]) if m.image else None,
             gif=GifOut(**m.gif) if m.gif else None,
             reactions=reactions.get(m.id, []),
@@ -99,7 +104,8 @@ async def _last_read(db: AsyncSession, cid: uuid.UUID, user_id: uuid.UUID) -> da
 
 async def _unread(db: AsyncSession, c: Conversation, user_id: uuid.UUID) -> int:
     last = await _last_read(db, c.id, user_id)
-    q = select(func.count()).select_from(Message).where(Message.conversation_id == c.id, Message.sender_id != user_id)
+    q = select(func.count()).select_from(Message).where(Message.conversation_id == c.id, Message.sender_id != user_id,
+                                                        Message.deleted_at.is_(None))
     if last:
         q = q.where(Message.created_at > last)
     return await db.scalar(q) or 0
@@ -107,7 +113,8 @@ async def _unread(db: AsyncSession, c: Conversation, user_id: uuid.UUID) -> int:
 
 async def _conversation_out(db: AsyncSession, c: Conversation, user: User) -> ConversationOut:
     other = await db.get(User, c.other(user.id))
-    last = await db.scalar(select(Message).where(Message.conversation_id == c.id).order_by(Message.created_at.desc())
+    last = await db.scalar(select(Message).where(Message.conversation_id == c.id, Message.deleted_at.is_(None))
+                           .order_by(Message.created_at.desc())
                            .options(selectinload(Message.photo)).limit(1))
     [last_out] = await _message_outs(db, [last], user) if last else [None]
     return ConversationOut(
@@ -156,6 +163,8 @@ async def _send(db: AsyncSession, background: BackgroundTasks, c: Conversation, 
     text = (body.body or "").strip()
     if not text and not body.photo_id and not body.location and not body.image_key and not body.gif:
         raise AppError(422, "empty_message")
+    if contains_profanity(text):
+        raise AppError(422, "message_profanity")
     other_id = c.other(sender.id)
     if await _blocked(db, sender.id, other_id):
         raise AppError(403, "cannot_message")
@@ -181,7 +190,7 @@ async def _send(db: AsyncSession, background: BackgroundTasks, c: Conversation, 
 
     if body.reply_to_id:
         target = await db.get(Message, body.reply_to_id)
-        if not target or target.conversation_id != c.id:
+        if not target or target.conversation_id != c.id or target.deleted_at is not None:
             raise AppError(404, "not_found")
     gif = await giphy.fetch(body.gif.id, body.gif.kind) if body.gif else None
     image = await _message_image(c, sender, body.image_key, background) if body.image_key else None
@@ -286,7 +295,8 @@ async def get_conversation(cid: uuid.UUID, user: User = Depends(get_current_user
 async def list_messages(cid: uuid.UUID, before: datetime | None = None, limit: int = Query(40, le=100),
                         user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     c = await _conversation(db, cid, user)
-    q = select(Message).where(Message.conversation_id == c.id).options(selectinload(Message.photo))
+    q = (select(Message).where(Message.conversation_id == c.id, Message.deleted_at.is_(None))
+         .options(selectinload(Message.photo)))
     if before:
         q = q.where(Message.created_at < before)
     rows = list(await db.scalars(q.order_by(Message.created_at.desc()).limit(limit + 1)))
@@ -343,11 +353,47 @@ async def _publish_reactions(db: AsyncSession, background: BackgroundTasks, c: C
 async def _message(db: AsyncSession, cid: uuid.UUID, mid: uuid.UUID, user: User) -> tuple[Conversation, Message]:
     c = await _conversation(db, cid, user)
     m = await db.get(Message, mid)
-    if not m or m.conversation_id != c.id:
+    if not m or m.conversation_id != c.id or m.deleted_at is not None:
         raise AppError(404, "not_found")
     if await _blocked(db, user.id, c.other(user.id)):
         raise AppError(403, "cannot_message")
     return c, m
+
+
+@router.post("/conversations/{cid}/messages/delete", response_model=MessagesDeletedOut,
+             dependencies=[rate_limit("message_delete", 60, 60, by="user")])
+async def delete_messages(cid: uuid.UUID, body: MessagesDeleteIn, background: BackgroundTasks,
+                          user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Kendi mesajlarını herkesten siler (tek tek ya da seçerek toplu). İki taraf da artık görmez."""
+    c = await _conversation(db, cid, user)
+    ids = list(dict.fromkeys(body.ids))
+    rows = list(await db.scalars(select(Message).where(Message.id.in_(ids), Message.conversation_id == c.id)))
+    if len(rows) != len(ids):
+        raise AppError(404, "not_found")
+    if any(m.sender_id != user.id for m in rows):
+        raise AppError(403, "cannot_delete_message")
+    rows = [m for m in rows if m.deleted_at is None]
+    if rows:
+        reported = set(await db.scalars(select(Report.target_id).where(
+            Report.target_type == "message", Report.target_id.in_([m.id for m in rows]))))
+        keys = []
+        now = utcnow()
+        for m in rows:
+            m.deleted_at = now
+            if m.id in reported:
+                continue  # şikâyet incelemesi için içerik korunur (kimseye gösterilmez)
+            if m.image:
+                keys.append(m.image["key"])
+            m.body, m.image, m.gif, m.photo_id = None, None, None, None
+            m.latitude = m.longitude = m.location_name = None
+        await db.execute(delete(MessageReaction).where(MessageReaction.message_id.in_([m.id for m in rows])))
+        await db.commit()
+        if keys:
+            background.add_task(storage.delete_objects, keys)
+    deleted = [str(i) for i in ids]
+    background.add_task(hub.publish, [c.user_low_id, c.user_high_id],
+                        {"type": "messages_deleted", "conversation_id": str(c.id), "ids": deleted})
+    return MessagesDeletedOut(ids=ids)
 
 
 @router.put("/conversations/{cid}/messages/{mid}/reaction", response_model=list[ReactionOut],
