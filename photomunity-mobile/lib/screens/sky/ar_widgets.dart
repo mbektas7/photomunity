@@ -53,7 +53,11 @@ class ArTimePanel extends StatelessWidget {
     required this.locale,
     required this.onChanged,
     required this.onNow,
+    this.playing = false,
+    this.onPlay,
   });
+  final bool playing;
+  final VoidCallback? onPlay;
   final NightPlan plan;
   final DateTime time;
   final String locale;
@@ -92,6 +96,13 @@ class ArTimePanel extends StatelessWidget {
                 ],
               ),
             ),
+            if (onPlay != null)
+              IconButton(
+                tooltip: playing ? t('ar.pause') : t('ar.play'),
+                onPressed: onPlay,
+                style: IconButton.styleFrom(backgroundColor: Colors.white.withValues(alpha: 0.14), foregroundColor: Colors.white),
+                icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
+              ),
             if (transit != null)
               TextButton(
                 style: TextButton.styleFrom(foregroundColor: Colors.white),

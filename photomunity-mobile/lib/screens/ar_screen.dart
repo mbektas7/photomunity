@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +12,7 @@ import 'package:sensors_plus/sensors_plus.dart';
 import '../core/ar_math.dart';
 import '../core/astro.dart';
 import '../core/l10n.dart';
+import '../core/milky_way.dart';
 import '../core/sky.dart';
 import '../core/theme.dart';
 import '../widgets/intro.dart';
@@ -48,6 +51,63 @@ class _ArSkyScreenState extends State<ArSkyScreen> {
   late final List<Sample> _nightPath = _pathSamples();
   DateTime _time = DateTime.now();
   Timer? _clock;
+  Timer? _player; // zaman oynatma (gece boyunca hızlandırılmış)
+  bool _followNow = true; // "Şimdi"yi izliyor mu (kullanıcı zamanı değiştirince bırakır)
+  bool _hint = true; // "zamanı değiştirmek için kaydır" ipucu
+  int? _mwMs;
+  ({Float32List alt, Float32List az})? _mw;
+
+  int get _nightStart => _plan.samples.first.t;
+  int get _nightEnd => _plan.samples.last.t;
+
+  /// Samanyolu parçacıklarının ufuk koordinatları yalnızca zaman değişince yeniden hesaplanır.
+  ({Float32List alt, Float32List az}) _mwAt(int ms) {
+    final key = ms ~/ 20000; // 20 sn'de bir yeterli (gök 20 sn'de 0,08° döner)
+    if (_mw == null || _mwMs != key) {
+      _mw = MilkyWayModel.instance.horizontal(ms, widget.lat, widget.lng);
+      _mwMs = key;
+    }
+    return _mw!;
+  }
+
+  void _setTime(DateTime t, {bool manual = true}) {
+    final ms = t.millisecondsSinceEpoch.clamp(_nightStart, _nightEnd);
+    setState(() {
+      _time = DateTime.fromMillisecondsSinceEpoch(ms);
+      if (manual) {
+        _followNow = false;
+        _hint = false;
+      }
+    });
+  }
+
+  void _togglePlay() {
+    if (_player != null) {
+      _stopPlay();
+      return;
+    }
+    if (_time.millisecondsSinceEpoch >= _nightEnd - 60000) {
+      _time = DateTime.fromMillisecondsSinceEpoch(_nightStart);
+    }
+    _followNow = false;
+    _hint = false;
+    // Saniyede ~30 dakika: tüm gece yaklaşık 25 saniyede oynar
+    final timer = Timer.periodic(const Duration(milliseconds: 33), (_) {
+      if (!mounted) return;
+      final next = _time.millisecondsSinceEpoch + 60000;
+      if (next >= _nightEnd) {
+        _stopPlay();
+        return;
+      }
+      setState(() => _time = DateTime.fromMillisecondsSinceEpoch(next));
+    });
+    setState(() => _player = timer);
+  }
+
+  void _stopPlay() {
+    _player?.cancel();
+    if (mounted && _player != null) setState(() => _player = null);
+  }
   final Set<String> _layers = {'mw', 'moon'}; // mw | moon | sun | grid
 
   List<Sample> _pathSamples() {
@@ -87,11 +147,15 @@ class _ArSkyScreenState extends State<ArSkyScreen> {
     final today = DateTime.now();
     if (!DateUtils.isSameDay(widget.date, today) && nightCoreHighest(_plan) != null) {
       _time = nightCoreHighest(_plan)!.t;
+      _followNow = false;
     }
     _clock = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (DateUtils.isSameDay(widget.date, DateTime.now())) {
+      if (_followNow && _player == null && DateUtils.isSameDay(widget.date, DateTime.now())) {
         setState(() => _time = DateTime.now());
       }
+    });
+    Future<void>.delayed(const Duration(seconds: 6), () {
+      if (mounted && _hint) setState(() => _hint = false);
     });
   }
 
@@ -212,11 +276,22 @@ class _ArSkyScreenState extends State<ArSkyScreen> {
     );
   }
 
+  /// Samanyolu'nun seçili anda görünürlüğü (0–1): gökyüzü karanlığı ve ufuk üstündeki Ay'ın parlaklığı.
+  double _visibility() {
+    final ms = _time.millisecondsSinceEpoch;
+    final sun = sunPosition(ms, widget.lat, widget.lng).alt;
+    final dark = ((-sun - 4) / 14).clamp(0.0, 1.0); // −4° → 0, −18° (astronomik gece) → 1
+    final moon = moonPosition(ms, widget.lat, widget.lng);
+    final moonLight = moon.alt > 0 ? moonIllumination(ms).fraction * (0.4 + 0.6 * (moon.alt / 40).clamp(0.0, 1.0)) : 0.0;
+    return dark * (1 - 0.6 * moonLight);
+  }
+
   @override
   void dispose() {
     _accSub?.cancel();
     _magSub?.cancel();
     _clock?.cancel();
+    _player?.cancel();
     _camera?.dispose();
     super.dispose();
   }
@@ -249,18 +324,32 @@ class _ArSkyScreenState extends State<ArSkyScreen> {
                 textAlign: TextAlign.center,
               ),
             ),
+          // Kamera görüntüsü hafif karartılır: gece katmanları daha net okunur
+          if (_camera != null) const ColoredBox(color: Color(0x47000000)),
           if (o != null)
-            CustomPaint(
-              painter: _SkyOverlay(
-                o,
-                _nightPath,
-                _time,
-                widget.lat,
-                widget.lng,
-                _vfov,
-                locale,
-                p.accent,
-                _layers,
+            // Ekranı sağa/sola kaydırmak zamanı değiştirir (tüm genişlik ≈ 6 saat)
+            GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onHorizontalDragStart: (_) => _stopPlay(),
+              onHorizontalDragUpdate: (d) {
+                final w = MediaQuery.sizeOf(context).width;
+                _setTime(_time.add(Duration(seconds: (d.delta.dx / w * 6 * 3600).round())));
+              },
+              child: CustomPaint(
+                size: Size.infinite,
+                painter: _SkyOverlay(
+                  o,
+                  _nightPath,
+                  _time,
+                  widget.lat,
+                  widget.lng,
+                  _vfov,
+                  locale,
+                  p.accent,
+                  _layers,
+                  _layers.contains('mw') ? _mwAt(_time.millisecondsSinceEpoch) : null,
+                  _visibility(),
+                ),
               ),
             )
           else
@@ -325,6 +414,27 @@ class _ArSkyScreenState extends State<ArSkyScreen> {
                       ),
                     ],
                   ),
+                  if (_layers.contains('mw')) ...[
+                    const SizedBox(height: 8),
+                    Builder(builder: (_) {
+                      final v = _visibility();
+                      final (label, color) = v >= 0.75
+                          ? (t('ar.vis_good'), const Color(0xFF7FE0C0))
+                          : v >= 0.4
+                          ? (t('ar.vis_fair'), const Color(0xFFFFCF6B))
+                          : (t('ar.vis_poor'), const Color(0xFFFF8A80));
+                      return ArGlass(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+                            const SizedBox(width: 8),
+                            Text('${t('ar.visibility')}: $label', style: font(12.5, weight: 600, color: Colors.white)),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 6,
@@ -410,8 +520,43 @@ class _ArSkyScreenState extends State<ArSkyScreen> {
                 plan: _plan,
                 time: _time,
                 locale: locale,
-                onChanged: (v) => setState(() => _time = v),
-                onNow: () => setState(() => _time = DateTime.now()),
+                playing: _player != null,
+                onPlay: _togglePlay,
+                onChanged: (v) {
+                  _stopPlay();
+                  _setTime(v);
+                },
+                onNow: () {
+                  _stopPlay();
+                  setState(() {
+                    _time = DateTime.now();
+                    _followNow = true;
+                  });
+                },
+              ),
+            ),
+          ),
+          // İpucu: zamanı kaydırarak değiştir
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 200 + MediaQuery.paddingOf(context).bottom,
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                opacity: _hint && o != null ? 1 : 0,
+                duration: const Duration(milliseconds: 400),
+                child: Center(
+                  child: ArGlass(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(LucideIcons.moveHorizontal, size: 16, color: Colors.white),
+                        const SizedBox(width: 8),
+                        Text(t('ar.drag_hint'), style: font(13, weight: 600, color: Colors.white)),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -419,6 +564,21 @@ class _ArSkyScreenState extends State<ArSkyScreen> {
       ),
     );
   }
+}
+
+/// Samanyolu parçacıkları için yumuşak ışık lekesi (bir kez üretilir, drawAtlas ile binlerce kez çizilir).
+ui.Image? _glow;
+ui.Image _glowSprite() {
+  if (_glow != null) return _glow!;
+  final rec = ui.PictureRecorder();
+  const c = Offset(32, 32);
+  Canvas(rec).drawCircle(
+    c,
+    32,
+    Paint()
+      ..shader = ui.Gradient.radial(c, 32, const [Color(0xFFFFFFFF), Color(0x73FFFFFF), Color(0x1AFFFFFF), Color(0x00FFFFFF)], const [0, 0.25, 0.6, 1]),
+  );
+  return _glow = rec.endRecording().toImageSync(64, 64);
 }
 
 class _SkyOverlay extends CustomPainter {
@@ -432,8 +592,12 @@ class _SkyOverlay extends CustomPainter {
     this.locale,
     this.accent,
     this.layers,
+    this.mw,
+    this.visibility,
   );
   final Set<String> layers;
+  final ({Float32List alt, Float32List az})? mw;
+  final double visibility;
   final DeviceAttitude o;
   final List<Sample> path;
   final DateTime time;
@@ -486,10 +650,26 @@ class _SkyOverlay extends CustomPainter {
         horizon.lineTo(q.dx, q.dy);
       }
     }
+    // Ufkun altı (yer) hafifçe karartılır
+    final hpts = <Offset>[
+      for (var az = 0.0; az <= 360; az += 2) ?pt(az, 0),
+    ]..sort((a, b) => a.dx.compareTo(b.dx));
+    if (hpts.length >= 2) {
+      final ground = Path()..moveTo(-10, hpts.first.dy);
+      for (final q in hpts) {
+        ground.lineTo(q.dx, q.dy);
+      }
+      ground
+        ..lineTo(size.width + 10, hpts.last.dy)
+        ..lineTo(size.width + 10, size.height + 10)
+        ..lineTo(-10, size.height + 10)
+        ..close();
+      canvas.drawPath(ground, Paint()..color = const Color(0x5C05060B));
+    }
     canvas.drawPath(
       horizon,
       Paint()
-        ..color = Colors.white54
+        ..color = Colors.white60
         ..strokeWidth = 1.5
         ..style = PaintingStyle.stroke,
     );
@@ -553,25 +733,61 @@ class _SkyOverlay extends CustomPainter {
       }
     }
 
-    // Samanyolu bandı: galaktik düzlem (b = 0) ve kenarları (b = ±10°)
-    if (layers.contains('mw')) {
-      Path band(double b) => curve(galacticBand(ms0, lat, lng, b: b, stepDeg: 3).map((e) => e.pos), -8);
+    // Samanyolu: binlerce ışık parçacığından oluşan bant (çekirdek şişkinliği ve Büyük Yarık dahil).
+    // Parlaklık; seçili andaki gökyüzü karanlığına, Ay'a ve ufka yakınlığa (sönümleme) göre değişir.
+    if (layers.contains('mw') && mw != null) {
       final degPx = size.height / vfov;
+      final vis = 0.3 + 0.7 * visibility; // gündüz de plan için soluk görünür
+      // Altta yumuşak, geniş bir parıltı
+      Path band(double b) => curve(galacticBand(ms0, lat, lng, b: b, stepDeg: 3).map((e) => e.pos), 0);
       canvas.drawPath(
         band(0),
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 16 * degPx
+          ..strokeWidth = 14 * degPx
           ..strokeCap = StrokeCap.round
-          ..color = const Color(0xFFB8A8FF).withValues(alpha: 0.18)
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, 4 * degPx),
+          ..color = const Color(0xFF9F94E8).withValues(alpha: 0.10 * vis)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, 5 * degPx),
       );
-      final edge = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..color = const Color(0xFFCFC4FF).withValues(alpha: 0.35);
-      canvas.drawPath(band(10), edge);
-      canvas.drawPath(band(-10), edge);
+      final model = MilkyWayModel.instance;
+      final alts = mw!.alt, azs = mw!.az;
+      final transforms = <RSTransform>[];
+      final colors = <Color>[];
+      const cool = Color(0xFFC8CCFF), warm = Color(0xFFFFE2B0);
+      for (var i = 0; i < model.length; i++) {
+        final alt = alts[i];
+        if (alt < 0) continue;
+        final q = pt(azs[i], alt);
+        if (q == null || q.dx < -60 || q.dx > size.width + 60 || q.dy < -60 || q.dy > size.height + 60) continue;
+        final ext = (alt / 14).clamp(0.0, 1.0); // ufka yakın atmosfer sönümlemesi
+        final a = model.weight[i] * (0.25 + 0.75 * ext) * vis * 0.42;
+        if (a < 0.02) continue;
+        final diameter = model.sizeDeg[i] * degPx;
+        transforms.add(RSTransform.fromComponents(
+          rotation: 0,
+          scale: diameter / 64,
+          anchorX: 32,
+          anchorY: 32,
+          translateX: q.dx,
+          translateY: q.dy,
+        ));
+        colors.add(Color.lerp(cool, warm, model.warm[i])!.withValues(alpha: a.clamp(0.0, 1.0)));
+      }
+      if (transforms.isNotEmpty) {
+        final sprite = _glowSprite();
+        const src = Rect.fromLTWH(0, 0, 64, 64);
+        canvas.drawAtlas(
+          sprite,
+          transforms,
+          List.filled(transforms.length, src),
+          colors,
+          BlendMode.modulate,
+          null,
+          Paint()
+            ..blendMode = BlendMode.plus
+            ..filterQuality = FilterQuality.low,
+        );
+      }
     }
 
     // Güneşin gündüz yolu ve şu anki yeri
@@ -645,25 +861,41 @@ class _SkyOverlay extends CustomPainter {
     final core = corePosition(ms, lat, lng), moon = moonPosition(ms, lat, lng);
     final cq = layers.contains('mw') ? pt(core.az, core.alt) : null;
     if (cq != null) {
-      // Çekirdek, Samanyolu bandının en parlak bölgesi: yumuşak bir hale ile göster
-      canvas.drawCircle(
-        cq,
-        26,
-        Paint()
-          ..shader = RadialGradient(
-            colors: [
-              accent.withValues(alpha: 0.55),
-              accent.withValues(alpha: 0),
-            ],
-          ).createShader(Rect.fromCircle(center: cq, radius: 26)),
-      );
-      canvas.drawCircle(cq, 6, Paint()..color = accent);
+      // Galaktik çekirdek işareti: ince halka + nişan çizgileri + bilgi etiketi
+      const gold = Color(0xFFFFCF6B);
+      final ring = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6
+        ..color = gold;
+      canvas.drawCircle(cq, 18, ring);
+      canvas.drawCircle(cq, 3, Paint()..color = gold);
+      for (final d in const [Offset(1, 0), Offset(-1, 0), Offset(0, 1), Offset(0, -1)]) {
+        canvas.drawLine(cq + d * 22, cq + d * 30, ring);
+      }
+      final h = DateFormat.Hm(locale).format(time);
       _label(
         canvas,
-        cq + const Offset(0, 22),
-        '${locale == 'tr' ? 'Galaktik çekirdek' : 'Galactic core'} · ${core.alt.round()}°',
+        cq + const Offset(0, 44),
+        '${locale == 'tr' ? 'Galaktik çekirdek' : 'Galactic core'} · $h',
         Colors.white,
         bold: true,
+        size: 13,
+      );
+      _label(
+        canvas,
+        cq + const Offset(0, 62),
+        '${locale == 'tr' ? 'Yük.' : 'Alt'} ${core.alt.round()}° · Az ${core.az.round()}° ${compassPoint(core.az, locale)}',
+        Colors.white70,
+        size: 11.5,
+      );
+    } else if (layers.contains('mw') && core.alt < 0) {
+      // Çekirdek ufkun altında: kenarda bilgi
+      _label(
+        canvas,
+        Offset(size.width / 2, size.height * 0.30),
+        locale == 'tr' ? 'Çekirdek bu saatte ufkun altında' : 'The core is below the horizon at this time',
+        Colors.white70,
+        size: 12,
       );
     }
     final mq = layers.contains('moon') ? pt(moon.az, moon.alt) : null;
@@ -690,4 +922,28 @@ class _SkyOverlay extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SkyOverlay old) => true;
+}
+
+/// Testler için: sensör olmadan Night AR katmanını belirli bir yöne ve ana göre çizer.
+@visibleForTesting
+CustomPainter debugSkyOverlay({
+  required DeviceAttitude attitude,
+  required DateTime time,
+  required double lat,
+  required double lng,
+  required String locale,
+  Set<String> layers = const {'mw', 'moon'},
+}) {
+  final plan = planNight(time, lat, lng);
+  final start = plan.sunset?.millisecondsSinceEpoch ?? plan.samples.first.t;
+  final end = plan.sunrise?.millisecondsSinceEpoch ?? plan.samples.last.t;
+  final path = [
+    for (final s in plan.samples)
+      if (s.t >= start && s.t <= end && (s.t - start) % (15 * 60000) < 5 * 60000) s,
+  ];
+  final ms = time.millisecondsSinceEpoch;
+  final sun = sunPosition(ms, lat, lng).alt;
+  final vis = ((-sun - 4) / 14).clamp(0.0, 1.0);
+  return _SkyOverlay(attitude, path, time, lat, lng, 62, locale, const Color(0xFF2E5BFF), layers,
+      MilkyWayModel.instance.horizontal(ms, lat, lng), vis);
 }

@@ -275,7 +275,23 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/upload',
         parentNavigatorKey: _rootKey,
-        builder: (_, s) => ModuleIntro(module: 'upload', child: UploadScreen(communitySlug: s.uri.queryParameters['community'])),
+        pageBuilder: (_, s) {
+          final swipe = s.uri.queryParameters['from'] == 'swipe';
+          final child = ModuleIntro(
+            module: 'upload',
+            child: UploadScreen(communitySlug: s.uri.queryParameters['community'], autoPick: swipe),
+          );
+          if (!swipe) return MaterialPage(key: s.pageKey, child: child);
+          // Akıştan sağa kaydırınca: sayfa soldan kayarak gelir (Instagram gibi)
+          return CustomTransitionPage(
+            key: s.pageKey,
+            child: child,
+            transitionsBuilder: (_, a, _, c) => SlideTransition(
+              position: Tween(begin: const Offset(-1, 0), end: Offset.zero).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
+              child: c,
+            ),
+          );
+        },
       ),
       GoRoute(
         path: '/explore',

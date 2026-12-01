@@ -57,7 +57,10 @@ Future<List<String>> precheck(XFile file) async {
 }
 
 class UploadScreen extends ConsumerStatefulWidget {
-  const UploadScreen({super.key, this.communitySlug});
+  const UploadScreen({super.key, this.communitySlug, this.autoPick = false});
+
+  /// Akıştan kaydırarak açıldıysa galeri hemen açılır; seçmeden kapatılırsa akışa dönülür.
+  final bool autoPick;
 
   /// Topluluktan "Fotoğraf paylaş" ile açıldıysa: galeri hemen açılır, yayınlanınca topluluğa da paylaşılır.
   final String? communitySlug;
@@ -87,7 +90,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.communitySlug != null) {
+    if (widget.communitySlug != null || widget.autoPick) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         await _pick();
         // Galeriden seçmeden kapattıysa topluluğa geri dön
