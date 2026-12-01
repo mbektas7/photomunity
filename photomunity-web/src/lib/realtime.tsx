@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { api } from "./api";
-import { appendMessage, setMessageReactions } from "./chat-cache";
+import { appendMessage, removeMessages, setMessageReactions } from "./chat-cache";
 import { useMe } from "./hooks";
 import type { ChatMessage, Reaction } from "./types";
 
@@ -54,6 +54,12 @@ export function RealtimeBridge() {
           qc.invalidateQueries({ queryKey: ["messages-unread"] });
         } else if (e.type === "reaction") {
           setMessageReactions(qc, e.conversation_id, e.message_id, e.reactions as Reaction[]);
+        } else if (e.type === "messages_deleted") {
+          // Karşı taraf (ya da başka cihazım) mesajları herkesten sildi
+          removeMessages(qc, e.conversation_id, (e.ids ?? []) as string[]);
+          qc.invalidateQueries({ queryKey: ["conversations"] });
+          qc.invalidateQueries({ queryKey: ["conversation", e.conversation_id] });
+          qc.invalidateQueries({ queryKey: ["messages-unread"] });
         } else if (e.type === "read") {
           qc.invalidateQueries({ queryKey: ["conversation", e.conversation_id] });
         }

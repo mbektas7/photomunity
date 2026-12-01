@@ -6,6 +6,7 @@ import { Search, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, api } from "@/lib/api";
+import { buttonClass } from "@/lib/button-class";
 import type { Gif, Reaction } from "@/lib/types";
 
 export const EMOJIS = ["❤️", "😂", "😮", "😢", "👍", "🔥"] as const;
@@ -126,6 +127,43 @@ export function MessageMenu({ anchor, mine, myEmoji, onReact, items, onClose }: 
         ))}
       </div>
     </div>
+  );
+}
+
+/** Silme gibi geri alınamaz işlemler için küçük onay penceresi (yerel <dialog>; Escape ve arka plan iptal eder). */
+export function ConfirmDialog({ open, title, body, confirmLabel, cancelLabel, onConfirm, onClose }: {
+  open: boolean;
+  title: string;
+  body: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (open && !ref.current?.open) ref.current?.showModal();
+    else if (!open && ref.current?.open) ref.current.close();
+  }, [open]);
+  return (
+    <dialog
+      ref={ref}
+      onClose={onClose}
+      onClick={(e) => e.target === e.currentTarget && ref.current?.close()}
+      aria-labelledby="confirm-title"
+      aria-describedby="confirm-body"
+      className="m-auto w-[min(400px,calc(100vw-2rem))] rounded-sheet bg-surface p-0 text-ink shadow-float backdrop:bg-black/50"
+    >
+      {/* İç kutu: arka plana tıklama ile pencere içindeki boşluğa tıklama ayırt edilsin */}
+      <div className="p-6">
+        <h2 id="confirm-title" className="text-heading">{title}</h2>
+        <p id="confirm-body" className="mt-2 text-[15px] text-ink-muted">{body}</p>
+        <div className="mt-6 flex justify-end gap-3">
+          <button type="button" autoFocus onClick={() => ref.current?.close()} className={buttonClass("ghost")}>{cancelLabel}</button>
+          <button type="button" onClick={() => { onConfirm(); ref.current?.close(); }} className={buttonClass("danger")}>{confirmLabel}</button>
+        </div>
+      </div>
+    </dialog>
   );
 }
 

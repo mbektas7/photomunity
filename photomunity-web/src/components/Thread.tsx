@@ -2,20 +2,20 @@
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { AlertCircle, Aperture, ArrowLeft, Clock3, Images, LocateFixed, MapPin, MoreHorizontal, Plus, SendHorizontal, Smile, SmilePlus, X } from "lucide-react";
+import { AlertCircle, Aperture, ArrowLeft, Clock3, Images, LocateFixed, MapPin, MoreHorizontal, Plus, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useRouter } from "@/i18n/navigation";
 import { ApiError, api, uploadToStorage } from "@/lib/api";
 import {
-  type PendingMessage, appendMessage, discardPending, isRemoved, pendingKey, retryPending, sendOptimistic, setMessageReactions, visiblePending,
+  type PendingMessage, appendMessage, discardPending, isRemoved, pendingKey, removeMessages, retryPending, sendOptimistic, setMessageReactions, visiblePending,
 } from "@/lib/chat-cache";
 import type { ChatMessage, Conversation, Gif, MessagePageData, MessageQuote, Reaction, UserCard } from "@/lib/types";
 import { Avatar } from "./Avatar";
-import { GifPicker, MessageMenu, ReactionPills } from "./chat-extras";
+import { ConfirmDialog, GifPicker, MessageMenu, ReactionPills } from "./chat-extras";
 import { MyPhotoPicker } from "./community";
 import { ReportDialog } from "./ReportDialog";
-import { Button, Notice } from "./ui";
+import { Button, Notice, buttonClass } from "./ui";
 
 function dayLabel(iso: string, locale: string) {
   const d = new Date(iso);
@@ -49,7 +49,10 @@ function quoteOf(m: ChatMessage): Pick<MessageQuote, "kind" | "preview"> {
   return { kind, preview: m.body };
 }
 
-function Bubble({ m, mine, meId, otherName, onMenu, onReact, onJump, status, error, onRetry, onDiscard }: {
+/** Herkesten silme isteğinde tek seferde gönderilebilecek en fazla mesaj */
+const DELETE_BATCH = 100;
+
+function Bubble({ m, mine, meId, otherName, onMenu, onReact, onJump, status, error, onRetry, onDiscard, selecting, select }: {
   m: ChatMessage;
   mine: boolean;
   meId: string;
@@ -62,6 +65,10 @@ function Bubble({ m, mine, meId, otherName, onMenu, onReact, onJump, status, err
   error?: string | null;
   onRetry?: () => void;
   onDiscard?: () => void;
+  /** Çoklu seçim modu açık mı (seçilemeyen mesajlarda da hizalama için) */
+  selecting?: boolean;
+  /** Seçilebilen (kendi) mesajlarda seçim durumu; shift ile aralık seçimi */
+  select?: { checked: boolean; onToggle: (shift: boolean) => void };
 }) {
   const t = useTranslations("messages");
   const locale = useLocale();
@@ -74,9 +81,10 @@ function Bubble({ m, mine, meId, otherName, onMenu, onReact, onJump, status, err
   const open = () => body.current && onMenu?.(m, body.current.getBoundingClientRect());
   const r = m.reply_to;
   const failed = status === "failed";
+  const deletedQuote = r?.kind === "deleted";
 
-  return (
-    <div id={`m-${m.id}`} className={clsx("group flex items-center gap-1.5", mine ? "flex-row-reverse" : "flex-row")}>
+  const row = (
+    <div id={`m-${m.id}`} className={clsx("group flex min-w-0 flex-1 items-center gap-1.5", mine ? "flex-row-reverse" : "flex-row")}>
       <div
         ref={body}
         className={clsx("max-w-[78%] sm:max-w-[62%]", mine ? "items-end" : "items-start", "flex flex-col gap-1", status === "sending" && "opacity-60")}
@@ -93,10 +101,10 @@ function Bubble({ m, mine, meId, otherName, onMenu, onReact, onJump, status, err
         onTouchMove={() => clearTimeout(press.current)}
       >
         {r && (
-          <button type="button" onClick={() => onJump(r.id)}
+          <button type="button" onClick={() => onJump(r.id)} disabled={deletedQuote}
             className={clsx("max-w-full rounded-[14px] border-l-[3px] px-3 py-1.5 text-left text-[13px]", mine ? "border-accent bg-accent-tint" : "border-line bg-surface-2")}>
             <span className="block font-semibold">{r.sender_id === meId ? t("you") : otherName}</span>
-            <span className="line-clamp-2 break-words text-ink-muted">{quoteText(r)}</span>
+            <span className={clsx("line-clamp-2 break-words text-ink-muted", deletedQuote && "italic")}>{quoteText(r)}</span>
           </button>
         )}
         {removed ? (
@@ -175,6 +183,30 @@ function Bubble({ m, mine, meId, otherName, onMenu, onReact, onJump, status, err
       )}
     </div>
   );
+
+  if (!selecting) return row;
+  // Seçim modunda kendi mesajlarıma tıklamak seçer (içindeki bağlantılar açılmaz); karşı tarafın mesajları seçilemez
+  return (
+    <div
+      className={clsx("-mx-2 flex select-none items-center gap-2 rounded-box px-2 py-0.5", select && "cursor-pointer", select?.checked && "bg-accent-tint")}
+      onClickCapture={select ? (e) => {
+        if ((e.target as HTMLElement).closest("input[type=checkbox]")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        select.onToggle(e.shiftKey);
+      } : undefined}
+    >
+      <span className="flex w-6 shrink-0 justify-center">
+        {select && (
+          <input type="checkbox" checked={select.checked} aria-label={t("select_message")}
+            onChange={() => undefined}
+            onClick={(e) => select.onToggle(e.shiftKey)}
+            className="h-5 w-5 cursor-pointer accent-[var(--accent)]" />
+        )}
+      </span>
+      {row}
+    </div>
+  );
 }
 
 /** Tek sohbet. `conversation` yoksa yeni sohbet: ilk mesaj gönderilince oluşturulur. */
@@ -197,6 +229,17 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
   const [reporting, setReporting] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  /** Yazma alanının altında gösterilen, gönderilmeyen metne dair hata (ör. küfür engeli) */
+  const [composeError, setComposeError] = useState<string | null>(null);
+  /** Çoklu seçim modu: seçili kendi mesajlarım (geçici "gönderilemedi" mesajları da dahil) */
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const selectAnchor = useRef<string | null>(null);
+  /** Silme onayı beklenen mesajlar */
+  const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null);
+  /** Silme isteği sürerken iyimser olarak gizlenen mesajlar (arada gelen yenileme geri getirmesin) */
+  const [hiding, setHiding] = useState<Set<string>>(() => new Set());
+  const [toast, setToast] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const textInput = useRef<HTMLTextAreaElement>(null);
   const plusRef = useRef<HTMLDivElement>(null);
@@ -211,7 +254,7 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
     refetchInterval: 20_000, // WebSocket koparsa yedek
   });
   // Sayfalar yeniden eskiye; her sayfanın içi eskiden yeniye
-  const messages = q.data ? [...q.data.pages].reverse().flatMap((p) => p.items) : [];
+  const messages = q.data ? [...q.data.pages].reverse().flatMap((p) => p.items).filter((m) => !hiding.has(m.id)) : [];
   const lastId = messages.at(-1)?.id;
 
   // Anında gönderilen, sunucu yanıtı beklenen ya da gönderilemeyen mesajlar (bkz. chat-cache)
@@ -226,6 +269,8 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
   const pending = cid ? visiblePending(messages, pendingQ.data) : [];
   const shown: (ChatMessage | PendingMessage)[] = [...messages, ...pending];
   const shownLastId = shown.at(-1)?.id;
+  /** Seçilebilen mesajlar: sunucudaki kendi mesajlarım ve gönderilemeyen geçici mesajlar ("gönderiliyor" olanlar değil) */
+  const selectable = shown.filter((m) => ("status" in m ? m.status === "failed" : m.sender_id === meId)).map((m) => m.id);
 
   const read = useMutation({ mutationFn: () => api(`conversations/${cid}/read`, { method: "POST" }), onSuccess: () => qc.invalidateQueries({ queryKey: ["messages-unread"] }) });
   useEffect(() => {
@@ -335,12 +380,22 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
         qc.invalidateQueries({ queryKey: ["conversation", cid] });
         return m;
       },
+      (e) => {
+        // Küfür/hakaret engeli: "gönderilemedi" balonu bırakılmaz; metin (ve cevap) yazma alanına geri konur
+        if (!(e instanceof ApiError && e.code === "message_profanity")) return false;
+        const body = typeof payload.body === "string" ? payload.body : "";
+        if (body) setText((cur) => (cur.trim() ? cur : body));
+        if (reply) setReplyTo((cur) => cur ?? reply);
+        setComposeError(e.message || t("profanity"));
+        return true;
+      },
     );
   }
 
   function submit() {
     const body = text.trim();
     if (!body) return;
+    setComposeError(null);
     if (cid) setText("");
     sendWith({ body });
   }
@@ -383,6 +438,97 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
 
   const closeMsgMenu = useCallback(() => setMsgMenu(null), []);
 
+  const exitSelection = useCallback(() => {
+    setSelecting(false);
+    setSelected(new Set());
+    selectAnchor.current = null;
+  }, []);
+
+  function startSelection(id: string) {
+    setSelecting(true);
+    setSelected(new Set([id]));
+    selectAnchor.current = id;
+  }
+
+  /** Seçimi değiştirir; shift ile son tıklanandan buna kadar olan kendi mesajlarım seçilir. */
+  function toggleSelect(id: string, shift: boolean) {
+    const anchor = selectAnchor.current;
+    const a = anchor ? selectable.indexOf(anchor) : -1;
+    const b = selectable.indexOf(id);
+    if (shift && a >= 0 && b >= 0) {
+      const range = selectable.slice(Math.min(a, b), Math.max(a, b) + 1);
+      setSelected((cur) => new Set([...cur, ...range]));
+    } else {
+      setSelected((cur) => {
+        const next = new Set(cur);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+    }
+    selectAnchor.current = id;
+  }
+
+  /**
+   * Mesajları herkesten siler. Henüz gönderilmemiş (geçici) mesajlar yalnızca yerelde kaldırılır; diğerleri iyimser olarak
+   * gizlenir ve tek istekle (100'erli parçalar) silinir. Hata olursa geri gelir ve uyarı gösterilir.
+   */
+  async function deleteForEveryone(ids: string[]) {
+    if (!cid) return;
+    const local = ids.filter((id) => id.startsWith("tmp-"));
+    const server = ids.filter((id) => !id.startsWith("tmp-"));
+    local.forEach((id) => discardPending(qc, cid, id));
+    exitSelection();
+    if (!server.length) return;
+    if (replyTo && server.includes(replyTo.id)) setReplyTo(null);
+    setHiding((cur) => new Set([...cur, ...server]));
+    const done: string[] = [];
+    try {
+      for (let i = 0; i < server.length; i += DELETE_BATCH) {
+        const chunk = server.slice(i, i + DELETE_BATCH);
+        await api<{ ids: string[] }>(`conversations/${cid}/messages/delete`, { method: "POST", body: { ids: chunk } });
+        done.push(...chunk);
+      }
+    } catch (e) {
+      setToast(e instanceof ApiError && e.message ? e.message : t("delete_failed"));
+    } finally {
+      removeMessages(qc, cid, done);
+      setHiding((cur) => {
+        const next = new Set(cur);
+        server.forEach((id) => next.delete(id));
+        return next;
+      });
+      if (done.length) {
+        qc.invalidateQueries({ queryKey: ["conversations"] });
+        qc.invalidateQueries({ queryKey: ["conversation", cid] });
+        qc.invalidateQueries({ queryKey: ["messages-unread"] });
+      }
+    }
+  }
+
+  // Seçim modundan Escape ile çıkılır (onay penceresi açıkken pencere kendisi kapanır)
+  useEffect(() => {
+    if (!selecting) return;
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !confirmDelete && exitSelection();
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [selecting, confirmDelete, exitSelection]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(id);
+  }, [toast]);
+
+  // Cevap verilen ya da menüsü açık mesaj silinirse (bende ya da karşı tarafta) bunlar kapanır
+  const loadedIds = q.data ? new Set(messages.map((m) => m.id)) : null;
+  useEffect(() => {
+    if (!loadedIds) return;
+    if (replyTo && !loadedIds.has(replyTo.id)) setReplyTo(null);
+    if (msgMenu && !loadedIds.has(msgMenu.m.id)) setMsgMenu(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q.data, hiding]);
+
   useEffect(() => {
     if (!plus) return;
     const close = (e: MouseEvent) => !plusRef.current?.contains(e.target as Node) && setPlus(false);
@@ -395,9 +541,26 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
   const last = messages.at(-1); // geçici mesajlar hariç
   const seen = !!(last && last.sender_id === meId && seenAt && seenAt >= new Date(last.created_at));
   const pendingMine = conversation?.status === "request" && !conversation.is_request_to_me;
+  const selectedIds = selectable.filter((id) => selected.has(id));
+  const canSelect = (id: string) =>
+    selecting && selectable.includes(id) ? { checked: selected.has(id), onToggle: (shift: boolean) => toggleSelect(id, shift) } : undefined;
 
   return (
     <div className="flex h-full flex-col">
+      {selecting ? (
+      <header className="flex min-h-[63px] items-center gap-2 bg-surface px-3 py-2.5 sm:px-4">
+        <button type="button" onClick={exitSelection} aria-label={t("select_cancel")}
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-surface-2">
+          <X className="h-5 w-5" />
+        </button>
+        <span className="min-w-0 flex-1 truncate font-semibold" aria-live="polite">{t("selected_count", { count: selectedIds.length })}</span>
+        <button type="button" onClick={exitSelection} className={buttonClass("ghost", "hidden sm:inline-flex")}>{t("cancel")}</button>
+        <button type="button" disabled={!selectedIds.length} onClick={() => setConfirmDelete(selectedIds)}
+          className="inline-flex h-11 shrink-0 items-center gap-2 rounded-pill bg-danger/10 px-4 text-[15px] font-semibold text-danger hover:bg-danger/15 disabled:cursor-not-allowed disabled:opacity-40">
+          <Trash2 className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden /> {t("delete")}
+        </button>
+      </header>
+      ) : (
       <header className="flex items-center gap-3 bg-surface px-3 py-2.5 sm:px-4">
         <Link href="/messages" className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-surface-2 lg:hidden" aria-label={t("back")}><ArrowLeft className="h-5 w-5" strokeWidth={1.8} /></Link>
         <Link href={`/u/${other.username}`} className="flex min-w-0 flex-1 items-center gap-3">
@@ -421,6 +584,7 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
           </div>
         )}
       </header>
+      )}
 
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5"
         onScroll={(e) => {
@@ -441,11 +605,13 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
                 {status ? (
                   <Bubble m={m} mine meId={meId} otherName={other.display_name} onJump={jumpTo}
                     status={status} error={"error" in m ? m.error : null}
-                    onRetry={() => retryPending(qc, cid!, m.id)} onDiscard={() => discardPending(qc, cid!, m.id)} />
+                    onRetry={() => retryPending(qc, cid!, m.id)} onDiscard={() => discardPending(qc, cid!, m.id)}
+                    selecting={selecting} select={canSelect(m.id)} />
                 ) : (
                   <Bubble m={m} mine={m.sender_id === meId} meId={meId} otherName={other.display_name} onJump={jumpTo}
-                    onMenu={cid ? (msg, rect) => setMsgMenu({ m: msg, rect }) : undefined}
-                    onReact={cid ? toggleReaction : undefined} />
+                    onMenu={cid && !selecting ? (msg, rect) => setMsgMenu({ m: msg, rect }) : undefined}
+                    onReact={cid && !selecting ? toggleReaction : undefined}
+                    selecting={selecting} select={canSelect(m.id)} />
                 )}
               </div>
             );
@@ -469,9 +635,13 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
         <div className="relative px-3 py-3 sm:px-4">
           {gifs && <GifPicker busy={send.isPending} onClose={() => setGifs(false)} onPick={(g: Gif) => sendWith({ gif: { id: g.id, kind: g.kind } }, { gif: g })} />}
           {pendingMine && <p className="mb-2 text-xs text-ink-muted">{t("pending_hint")}</p>}
-          {(send.error || uploadError) && (
+          {(send.error || uploadError || composeError) && (
             <div className="mb-2">
-              <Notice tone="error">{uploadError ?? (send.error instanceof ApiError && send.error.message ? send.error.message : t("error"))}</Notice>
+              <Notice tone="error">
+                {composeError ?? uploadError ?? (send.error instanceof ApiError && send.error.message
+                  ? send.error.message
+                  : send.error instanceof ApiError && send.error.code === "message_profanity" ? t("profanity") : t("error"))}
+              </Notice>
             </div>
           )}
           {replyTo && (
@@ -523,7 +693,7 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
             <textarea
               ref={textInput}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => { setText(e.target.value); setComposeError(null); }}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}
               rows={1}
               maxLength={4000}
@@ -549,8 +719,30 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
             { label: t("reply"), onClick: () => { setReplyTo(msgMenu.m); textInput.current?.focus(); } },
             ...(msgMenu.m.body ? [{ label: t("copy"), onClick: () => void navigator.clipboard?.writeText(msgMenu.m.body!) }] : []),
             ...(msgMenu.m.sender_id !== meId ? [{ label: t("report"), danger: true, onClick: () => setReporting(msgMenu.m.id) }] : []),
+            ...(msgMenu.m.sender_id === meId ? [
+              { label: t("select"), onClick: () => startSelection(msgMenu.m.id) },
+              { label: t("delete"), danger: true, onClick: () => setConfirmDelete([msgMenu.m.id]) },
+            ] : []),
           ]}
         />
+      )}
+      <ConfirmDialog
+        open={!!confirmDelete}
+        title={confirmDelete && confirmDelete.length > 1 ? t("delete_confirm_many", { count: confirmDelete.length }) : t("delete_confirm_one")}
+        body={confirmDelete && confirmDelete.length > 1 ? t("delete_confirm_many_body", { name: other.display_name }) : t("delete_confirm_one_body", { name: other.display_name })}
+        confirmLabel={t("delete")}
+        cancelLabel={t("cancel")}
+        onConfirm={() => confirmDelete && void deleteForEveryone(confirmDelete)}
+        onClose={() => setConfirmDelete(null)}
+      />
+      {toast && (
+        <div role="alert" className="fixed inset-x-4 bottom-24 z-50 mx-auto flex max-w-sm items-center gap-2 rounded-box bg-ink px-4 py-3 text-[14.5px] text-bg shadow-float">
+          <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
+          <span className="min-w-0 flex-1">{toast}</span>
+          <button type="button" onClick={() => setToast(null)} aria-label={t("close")} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-white/10">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       )}
       {reporting && <ReportDialog targetType="message" targetId={reporting} open onClose={() => setReporting(null)} />}
       <MyPhotoPicker open={picker} onClose={() => setPicker(false)} title={t("attach_photo")} busy={send.isPending} onPick={(p) => sendWith({ photo_id: p.id }, { photo: p })} />

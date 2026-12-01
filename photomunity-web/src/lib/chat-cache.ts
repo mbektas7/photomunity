@@ -24,6 +24,27 @@ export function appendMessage(qc: QueryClient, cid: string, m: ChatMessage) {
   });
 }
 
+/**
+ * Herkesten silinen mesajları sohbet önbelleğinden çıkarır; onlara verilen cevaplardaki alıntı "silindi" olarak işaretlenir.
+ * Hem kendi silme isteğimizin yanıtında hem de WebSocket "messages_deleted" olayında kullanılır.
+ */
+export function removeMessages(qc: QueryClient, cid: string, ids: string[]) {
+  if (!ids.length) return;
+  const gone = new Set(ids);
+  qc.setQueryData<InfiniteData<MessagePageData>>(["messages", cid], (data) => {
+    if (!data) return data;
+    return {
+      ...data,
+      pages: data.pages.map((p) => ({
+        ...p,
+        items: p.items
+          .filter((x) => !gone.has(x.id))
+          .map((x) => (x.reply_to && gone.has(x.reply_to.id) ? { ...x, reply_to: { ...x.reply_to, kind: "deleted" as const, preview: null } } : x)),
+      })),
+    };
+  });
+}
+
 /** Gövdesi, fotoğrafı, görseli, GIF'i ve konumu olmayan mesaj moderasyonla kaldırılmıştır. */
 export function isRemoved(m: ChatMessage) {
   return !m.body && !m.photo && !m.image && !m.gif && !m.location;
@@ -47,6 +68,8 @@ export const pendingKey = (cid: string) => ["messages-pending", cid] as const;
 
 /** Geçici mesajın sunucuya gönderim işi; "Tekrar dene" aynı işi yeniden çalıştırır. Sayfa değişse de kalır. */
 const senders = new Map<string, () => Promise<ChatMessage>>();
+/** Geçici mesaja özel hata işleyicisi; true dönerse mesaj "gönderilemedi" olarak kalmaz, listeden çıkarılır (ör. küfür engeli). */
+const rejecters = new Map<string, (e: unknown) => boolean>();
 
 export function getPending(qc: QueryClient, cid: string) {
   return qc.getQueryData<PendingMessage[]>(pendingKey(cid)) ?? [];
@@ -69,10 +92,15 @@ async function run(qc: QueryClient, cid: string, tempId: string) {
     const m = await send();
     const done = getPending(qc, cid).find((x) => x.id === tempId);
     senders.delete(tempId);
+    rejecters.delete(tempId);
     setPending(qc, cid, (list) => list.filter((x) => x.id !== tempId));
     appendMessage(qc, cid, m);
     release(done);
   } catch (e) {
+    if (rejecters.get(tempId)?.(e)) {
+      discardPending(qc, cid, tempId);
+      return;
+    }
     // İstemci hatalarında (ör. istek sınırı, engel) sunucunun açıklaması gösterilir; ağ hatasında yalnızca "Tekrar dene"
     const error = e instanceof ApiError && e.status >= 400 && e.status < 500 && e.message ? e.message : null;
     setPending(qc, cid, (list) => list.map((x) => (x.id === tempId ? { ...x, status: "failed", error } : x)));
@@ -80,11 +108,12 @@ async function run(qc: QueryClient, cid: string, tempId: string) {
 }
 
 /** Mesajı anında sohbete ekler ve arka planda gönderir. */
-export function sendOptimistic(qc: QueryClient, cid: string, draft: Omit<PendingMessage, "id" | "status" | "after_id" | "created_at" | "conversation_id">, send: () => Promise<ChatMessage>) {
+export function sendOptimistic(qc: QueryClient, cid: string, draft: Omit<PendingMessage, "id" | "status" | "after_id" | "created_at" | "conversation_id">, send: () => Promise<ChatMessage>, onReject?: (e: unknown) => boolean) {
   const id = `tmp-${typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2)}`;
   const pages = qc.getQueryData<InfiniteData<MessagePageData>>(["messages", cid])?.pages;
   const after = pages?.[0]?.items.at(-1)?.id ?? null;
   senders.set(id, send);
+  if (onReject) rejecters.set(id, onReject);
   setPending(qc, cid, (list) => [
     ...list,
     { ...draft, id, conversation_id: cid, created_at: new Date().toISOString(), status: "sending", after_id: after },
@@ -99,6 +128,7 @@ export function retryPending(qc: QueryClient, cid: string, tempId: string) {
 export function discardPending(qc: QueryClient, cid: string, tempId: string) {
   release(getPending(qc, cid).find((x) => x.id === tempId));
   senders.delete(tempId);
+  rejecters.delete(tempId);
   setPending(qc, cid, (list) => list.filter((x) => x.id !== tempId));
 }
 

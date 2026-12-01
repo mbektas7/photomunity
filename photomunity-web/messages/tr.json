@@ -894,7 +894,20 @@
     "sending": "Gönderiliyor…",
     "send_failed_retry": "Gönderilemedi · Tekrar dene",
     "send_failed_delete": "Sil",
-    "license_request": "Merhaba! Bu fotoğrafını kullanmak için lisans almak istiyorum: {url}"
+    "license_request": "Merhaba! Bu fotoğrafını kullanmak için lisans almak istiyorum: {url}",
+    "kind_deleted": "Bu mesaj silindi",
+    "select": "Seç",
+    "select_message": "Mesajı seç",
+    "select_cancel": "Seçimi iptal et",
+    "selected_count": "{count} seçildi",
+    "cancel": "Vazgeç",
+    "delete": "Sil",
+    "delete_confirm_one": "Mesaj herkesten silinsin mi?",
+    "delete_confirm_one_body": "Mesaj ikiniz için de silinir; artık ne sen ne de {name} görebilir. Bu işlem geri alınamaz.",
+    "delete_confirm_many": "{count} mesaj herkesten silinsin mi?",
+    "delete_confirm_many_body": "Mesajlar ikiniz için de silinir; artık ne sen ne de {name} görebilir. Bu işlem geri alınamaz.",
+    "delete_failed": "Mesaj silinemedi. Tekrar dene.",
+    "profanity": "Mesajın küfür ya da hakaret içerdiği için gönderilmedi. Düzenleyip tekrar gönderebilirsin."
   },
   "guide": {
     "title": "Rehber",

@@ -894,7 +894,20 @@
     "sending": "Sending…",
     "send_failed_retry": "Not sent · Try again",
     "send_failed_delete": "Delete",
-    "license_request": "Hi! I'd like to license this photo of yours: {url}"
+    "license_request": "Hi! I'd like to license this photo of yours: {url}",
+    "kind_deleted": "This message was deleted",
+    "select": "Select",
+    "select_message": "Select message",
+    "select_cancel": "Cancel selection",
+    "selected_count": "{count} selected",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "delete_confirm_one": "Delete for everyone?",
+    "delete_confirm_one_body": "The message will be deleted for both of you; neither you nor {name} will see it anymore. This can't be undone.",
+    "delete_confirm_many": "Delete {count} messages for everyone?",
+    "delete_confirm_many_body": "The messages will be deleted for both of you; neither you nor {name} will see them anymore. This can't be undone.",
+    "delete_failed": "Couldn't delete the message. Try again.",
+    "profanity": "Your message wasn't sent because it contains profanity or insults. Edit it and try again."
   },
   "guide": {
     "title": "Guide",

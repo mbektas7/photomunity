@@ -281,7 +281,7 @@ export type ChatMessage = {
   reactions: Reaction[];
 };
 
-export type MessageQuote = { id: string; sender_id: string; kind: "text" | "photo" | "image" | "gif" | "location"; preview: string | null };
+export type MessageQuote = { id: string; sender_id: string; kind: "text" | "photo" | "image" | "gif" | "location" | "deleted"; preview: string | null };
 export type Gif = { id: string; kind: "gif" | "sticker"; url: string; width: number; height: number };
 export type Reaction = { user_id: string; emoji: string };
 
