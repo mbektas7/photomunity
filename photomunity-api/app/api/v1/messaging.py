@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import jwt
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, WebSocket, WebSocketDisconnect
@@ -17,7 +17,7 @@ from app.core.errors import AppError, request_locale
 from app.core.security import as_aware, decode_token, utcnow
 from app.models import Block, Conversation, ConversationRead, Message, MessageReaction, Photo, PhotoStatus, Report, User
 from app.schemas import (
-    ConversationOut, GifOut, ImageVariant, LocationIn, MessageIn, MessageOut, MessagePage, MessageQuote, MessagesDeleteIn,
+    ConversationOut, GifOut, ImageVariant, LocationIn, MessageIn, MessageOut, MessagePage, MessageEditIn, MessageQuote, MessagesDeleteIn,
     MessagesDeletedOut, ReactionIn,
     ReactionOut, StartConversationIn, SystemEventOut, UserCard,
 )
@@ -104,7 +104,7 @@ async def _message_outs(db: AsyncSession, messages: list[Message], viewer: User)
             sender=users.get(m.sender_id) if m.group_id else None,
             system=SystemEventOut(code=m.system["code"], actor=card(m.system.get("actor_id")), target=card(m.system.get("target_id")),
                                   name=m.system.get("name"), call=m.system.get("call")) if m.system else None,
-            body=m.body, created_at=m.created_at,
+            body=m.body, created_at=m.created_at, edited_at=m.edited_at,
             photo=cards.get(m.photo_id) if m.photo_id else None,
             location=LocationIn(latitude=m.latitude, longitude=m.longitude, name=m.location_name) if m.latitude is not None else None,
             reply_to=MessageQuote(id=q.id, sender_id=q.sender_id, kind=_kind(q),
@@ -442,6 +442,45 @@ async def _message(db: AsyncSession, cid: uuid.UUID, mid: uuid.UUID, user: User)
     if await _blocked(db, user.id, c.other(user.id)):
         raise AppError(403, "cannot_message")
     return c, m
+
+
+# Gönderilen mesaj bu süre içinde düzenlenebilir (WhatsApp/Instagram gibi)
+EDIT_WINDOW = timedelta(minutes=15)
+
+
+async def apply_edit(m: Message, user: User, body: MessageEditIn) -> None:
+    """Mesaj metnini düzenler: yalnız gönderen, yalnız metni olan (sistem olmayan, silinmemiş) mesaj, süre içinde.
+    Ek (fotoğraf/görsel/GIF/konum) varsa metin boşaltılabilir; yalnız metinse boş olamaz. Küfür denetimi uygulanır."""
+    if m.sender_id != user.id or m.system or m.deleted_at is not None:
+        raise AppError(403, "cannot_edit_message")
+    if utcnow() - as_aware(m.created_at) > EDIT_WINDOW:
+        raise AppError(409, "edit_window_passed")
+    text = body.body.strip()
+    has_attachment = bool(m.photo_id or m.image or m.gif or m.latitude is not None)
+    if not text and not has_attachment:
+        raise AppError(422, "empty_message")
+    if not m.body and not text:
+        return
+    if contains_profanity(text):
+        raise AppError(422, "message_profanity")
+    if text == (m.body or ""):
+        return
+    m.body = text or None
+    m.edited_at = utcnow()
+
+
+@router.patch("/conversations/{cid}/messages/{mid}", response_model=MessageOut,
+              dependencies=[rate_limit("message_edit", 60, 60, by="user")])
+async def edit_message(cid: uuid.UUID, mid: uuid.UUID, body: MessageEditIn, background: BackgroundTasks,
+                       user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    c, m = await _message(db, cid, mid, user)
+    await apply_edit(m, user, body)
+    await db.commit()
+    m = await db.scalar(select(Message).where(Message.id == m.id).options(selectinload(Message.photo)))
+    [out] = await _message_outs(db, [m], user)
+    background.add_task(hub.publish, [c.user_low_id, c.user_high_id], {
+        "type": "message_edited", "conversation_id": str(c.id), "message": out.model_dump(mode="json")})
+    return out
 
 
 @router.post("/conversations/{cid}/messages/delete", response_model=MessagesDeletedOut,

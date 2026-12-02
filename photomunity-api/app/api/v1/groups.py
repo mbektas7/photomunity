@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import get_current_user
 from app.api.v1.messaging import (
-    _blocked, _message_outs, build_message, preview_text, reactions_of, set_reaction, soft_delete,
+    _blocked, _message_outs, apply_edit, build_message, preview_text, reactions_of, set_reaction, soft_delete,
     validate_content,
 )
 from app.core.database import get_db
@@ -27,7 +27,7 @@ from app.models import (
 )
 from app.schemas import (
     GroupCreatedOut, GroupIn, GroupInvitesIn, GroupInvitesOut, GroupMeIn, GroupMemberOut, GroupMemberRoleIn, GroupOut,
-    GroupPhotoIn, GroupUpdate, ImageVariant, InviteSkip, MessageIn, MessageOut, MessagePage, MessagesDeleteIn,
+    GroupPhotoIn, GroupUpdate, ImageVariant, InviteSkip, MessageEditIn, MessageIn, MessageOut, MessagePage, MessagesDeleteIn,
     MessagesDeletedOut, ReactionIn, ReactionOut, UserCard,
 )
 from app.services import storage
@@ -612,6 +612,22 @@ async def react(gid: uuid.UUID, mid: uuid.UUID, body: ReactionIn, background: Ba
 async def unreact(gid: uuid.UUID, mid: uuid.UUID, background: BackgroundTasks,
                   user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     return await _react(db, background, gid, mid, user, None)
+
+
+@router.patch("/groups/{gid}/messages/{mid}", response_model=MessageOut,
+              dependencies=[rate_limit("message_edit", 60, 60, by="user")])
+async def edit_message(gid: uuid.UUID, mid: uuid.UUID, body: MessageEditIn, background: BackgroundTasks,
+                       user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    g, _ = await _load(db, gid, user)
+    m = await db.get(Message, mid)
+    if not m or m.group_id != g.id or m.deleted_at is not None:
+        raise AppError(404, "not_found")
+    await apply_edit(m, user, body)
+    await db.commit()
+    [out] = await _outs(db, [m.id], user)
+    background.add_task(hub.publish, await _active_ids(db, g.id), {
+        "type": "group_message_edited", "group_id": str(g.id), "message": out.model_dump(mode="json")})
+    return out
 
 
 @router.post("/groups/{gid}/messages/delete", response_model=MessagesDeletedOut,

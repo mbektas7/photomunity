@@ -729,6 +729,7 @@ class MessageOut(BaseModel):
     photo: PhotoCard | None = None
     location: LocationIn | None = None
     created_at: datetime
+    edited_at: datetime | None = None  # doluysa mesaj düzenlenmiştir ("düzenlendi")
     reply_to: "MessageQuote | None" = None
     image: ImageVariant | None = None
     gif: "GifOut | None" = None
@@ -740,6 +741,10 @@ class MessageQuote(BaseModel):
     sender_id: uuid.UUID
     kind: str  # text | photo | image | gif | location | deleted
     preview: str | None
+
+
+class MessageEditIn(BaseModel):
+    body: str = Field(max_length=4000)
 
 
 class MessagesDeleteIn(BaseModel):
