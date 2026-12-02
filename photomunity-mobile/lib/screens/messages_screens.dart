@@ -330,6 +330,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _uploading = false;
   bool _gifOpen = false;
   ChatMessage? _replyTo; // alıntıyla cevaplanan mesaj
+  // Düzenleme modu: düzenlenen mesaj ve düzenlemeye başlamadan önceki taslak (iptalde geri gelir)
+  ChatMessage? _editing;
+  TextEditingValue? _draftBeforeEdit;
   final _focus = FocusNode();
   String? _lastReadFor;
   // Çoklu seçim (herkesten silme): yalnız kendi mesajlarım seçilebilir
@@ -623,12 +626,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       canCopy: m.body != null,
       myReaction: myReaction,
       canDelete: mine,
+      canEdit: m.canEdit(meId),
     );
     if (!mounted || action == null) return;
     if (action.startsWith('react:')) {
       await _react(m, action.substring(6), meId);
     } else if (action == 'reply') {
       _startReply(m);
+    } else if (action == 'edit') {
+      _startEdit(m, meId);
     } else if (action == 'copy') {
       await copyText(context, m.body!);
     } else if (action == 'report') {
@@ -698,6 +704,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       _selected.clear();
       if (ids.contains(_replyTo?.id)) _replyTo = null;
     });
+    if (ids.contains(_editing?.id)) _cancelEdit();
     try {
       await ref.read(messagesProvider(cid).notifier).deleteForEveryone(msgs);
     } catch (e) {
@@ -752,11 +759,75 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void _startReply(ChatMessage m) {
     if (m.removed || m.isSystem) return;
     HapticFeedback.selectionClick();
+    _cancelEdit();
     setState(() {
       _replyTo = m;
       _gifOpen = false;
     });
     _focus.requestFocus();
+  }
+
+  /// Düzenleme modu: yazma kutusu mesajın metniyle dolar (imleç sonda, klavye açık),
+  /// gönder düğmesi onaya döner, ekleme düğmeleri gizlenir.
+  void _startEdit(ChatMessage m, String? meId) {
+    if (!m.canEdit(meId)) return;
+    HapticFeedback.selectionClick();
+    final body = m.body ?? '';
+    setState(() {
+      _draftBeforeEdit ??= _text.value; // başka bir mesajı düzenlerken asıl taslak korunur
+      _editing = m;
+      _gifOpen = false;
+    });
+    _text.value = TextEditingValue(text: body, selection: TextSelection.collapsed(offset: body.length));
+    _focus.requestFocus();
+  }
+
+  /// Düzenlemeyi bırakır; yazma kutusuna önceki taslak geri gelir.
+  void _cancelEdit() {
+    if (_editing == null) return;
+    final draft = _draftBeforeEdit;
+    setState(() {
+      _editing = null;
+      _draftBeforeEdit = null;
+    });
+    _text.value = draft ?? TextEditingValue.empty;
+  }
+
+  /// Düzenlemeyi kaydeder (PATCH). Baloncuk hemen değişir; hata olursa eski hali geri gelir ve
+  /// sunucunun mesajı gösterilir. Küfür/boş metin hatasında düzeltilsin diye düzenleme modu geri açılır.
+  Future<void> _submitEdit() async {
+    final m = _editing;
+    final key = _key;
+    if (m == null || key == null) return;
+    final text = EmoticonFormatter.finalize(_text.text.trim());
+    if (text.isEmpty && !m.hasAttachment) return;
+    final typed = _text.text;
+    final draft = _draftBeforeEdit;
+    setState(() {
+      _editing = null;
+      _draftBeforeEdit = null;
+    });
+    _text.value = draft ?? TextEditingValue.empty;
+    try {
+      final res = await ref.read(messagesProvider(key).notifier).edit(m.id, text);
+      if (mounted && res != null) _afterChange(key);
+    } catch (e) {
+      if (!mounted) return;
+      final code = ApiException.from(e).code;
+      if ((code == 'message_profanity' || code == 'empty_message') && _editing == null) {
+        final current = ref.read(messagesProvider(key)).items.where((x) => x.id == m.id).firstOrNull;
+        if (current != null) {
+          setState(() {
+            _draftBeforeEdit = _text.value;
+            _editing = current;
+            _gifOpen = false;
+          });
+          _text.value = TextEditingValue(text: typed, selection: TextSelection.collapsed(offset: typed.length));
+          _focus.requestFocus();
+        }
+      }
+      toast(context, _errText(e));
+    }
   }
 
   Future<void> _sharePhoto() async {
@@ -961,9 +1032,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final selectedMsgs = _selecting ? items.where((m) => _selected.contains(m.id)).toList() : const <ChatMessage>[];
 
     return PopScope(
-      canPop: !_selecting,
+      canPop: !_selecting && _editing == null,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _selecting) _exitSelection();
+        if (didPop) return;
+        if (_editing != null) {
+          _cancelEdit();
+        } else if (_selecting) {
+          _exitSelection();
+        }
       },
       child: Scaffold(
         appBar: _selecting ? _selectionBar(_key, selectedMsgs) : group != null ? _groupBar(group) : AppBar(
@@ -1162,7 +1238,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           padding: const EdgeInsets.fromLTRB(12, 0, 0, 6),
                           child: Text(t('messages.pending_hint'), style: font(12, color: p.inkMuted)),
                         ),
-                      if (_replyTo != null)
+                      if (_editing != null)
+                        ReplyChip(
+                          icon: LucideIcons.pencil,
+                          title: t('messages.editing'),
+                          text: _editing!.body ?? '',
+                          onClose: _cancelEdit,
+                        )
+                      else if (_replyTo != null)
                         ReplyChip(
                           title: t('messages.replying_to', {
                             'name': _replyTo!.senderId == me?.id ? t('messages.you') : nameOf(_replyTo!.senderId),
@@ -1187,96 +1270,104 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             ],
                           ),
                         ),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          RoundIconButton(
-                            icon: LucideIcons.plus,
-                            label: t('messages.attach'),
-                            color: p.surface,
-                            onPressed: _sending || _uploading ? null : _attach,
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: TextField(
-                              controller: _text,
-                              focusNode: _focus,
-                              onTap: () {
-                                if (_gifOpen) setState(() => _gifOpen = false);
-                                _checkClipboard();
-                              },
-                              inputFormatters: [EmoticonFormatter()],
-                              // Panoda görsel varsa uzun basma menüsünde "Fotoğrafı yapıştır"
-                              contextMenuBuilder: (ctx, editable) => AdaptiveTextSelectionToolbar.buttonItems(
-                                anchors: editable.contextMenuAnchors,
-                                buttonItems: [
-                                  ...editable.contextMenuButtonItems,
-                                  if (_clipboardImage && !_uploading)
-                                    ContextMenuButtonItem(
-                                      label: t('messages.paste_photo'),
-                                      onPressed: () {
-                                        editable.hideToolbar();
-                                        _pastePhoto();
-                                      },
-                                    ),
-                                ],
+                      CallbackShortcuts(
+                        // Esc: düzenlemeyi iptal et (donanım klavyesi)
+                        bindings: {const SingleActivator(LogicalKeyboardKey.escape): _cancelEdit},
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            if (_editing == null) ...[
+                              RoundIconButton(
+                                icon: LucideIcons.plus,
+                                label: t('messages.attach'),
+                                color: p.surface,
+                                onPressed: _sending || _uploading ? null : _attach,
                               ),
-                              // Klavyeden görsel/GIF ekleme (Android klavyeleri, çıkartma panoları)
-                              contentInsertionConfiguration: ContentInsertionConfiguration(
-                                allowedMimeTypes: const ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
-                                onContentInserted: (content) {
-                                  final data = content.data;
-                                  if (data != null && data.isNotEmpty) _sendImageBytes(data);
+                              const SizedBox(width: 6),
+                            ],
+                            Expanded(
+                              child: TextField(
+                                controller: _text,
+                                focusNode: _focus,
+                                onTap: () {
+                                  if (_gifOpen) setState(() => _gifOpen = false);
+                                  _checkClipboard();
                                 },
-                              ),
-                              minLines: 1,
-                              maxLines: 5,
-                              maxLength: 4000,
-                              textCapitalization: TextCapitalization.sentences,
-                              decoration: InputDecoration(
-                                hintText: t('messages.placeholder'),
-                                counterText: '',
-                                suffixIcon: IconButton(
-                                  tooltip: t('messages.emoji_gif'),
-                                  onPressed: _sending ? null : _toggleGifs,
-                                  icon: Icon(_gifOpen ? LucideIcons.keyboard : LucideIcons.smile, size: 22, color: p.ink),
+                                inputFormatters: [EmoticonFormatter()],
+                                // Panoda görsel varsa uzun basma menüsünde "Fotoğrafı yapıştır"
+                                contextMenuBuilder: (ctx, editable) => AdaptiveTextSelectionToolbar.buttonItems(
+                                  anchors: editable.contextMenuAnchors,
+                                  buttonItems: [
+                                    ...editable.contextMenuButtonItems,
+                                    if (_clipboardImage && !_uploading && _editing == null)
+                                      ContextMenuButtonItem(
+                                        label: t('messages.paste_photo'),
+                                        onPressed: () {
+                                          editable.hideToolbar();
+                                          _pastePhoto();
+                                        },
+                                      ),
+                                  ],
                                 ),
-                                isDense: true,
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(22),
-                                  borderSide: BorderSide.none,
+                                // Klavyeden görsel/GIF ekleme (Android klavyeleri, çıkartma panoları)
+                                contentInsertionConfiguration: ContentInsertionConfiguration(
+                                  allowedMimeTypes: const ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+                                  onContentInserted: (content) {
+                                    final data = content.data;
+                                    if (data != null && data.isNotEmpty && _editing == null) _sendImageBytes(data);
+                                  },
                                 ),
-                                enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(22),
-                                  borderSide: BorderSide.none,
-                                ),
-                                focusedBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(22),
-                                  borderSide: BorderSide(color: p.accent, width: 1.6),
+                                minLines: 1,
+                                maxLines: 5,
+                                maxLength: 4000,
+                                textCapitalization: TextCapitalization.sentences,
+                                decoration: InputDecoration(
+                                  hintText: t('messages.placeholder'),
+                                  counterText: '',
+                                  suffixIcon: _editing != null ? null : IconButton(
+                                    tooltip: t('messages.emoji_gif'),
+                                    onPressed: _sending ? null : _toggleGifs,
+                                    icon: Icon(_gifOpen ? LucideIcons.keyboard : LucideIcons.smile, size: 22, color: p.ink),
+                                  ),
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(22),
+                                    borderSide: BorderSide.none,
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(22),
+                                    borderSide: BorderSide.none,
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(22),
+                                    borderSide: BorderSide(color: p.accent, width: 1.6),
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 6),
-                          ValueListenableBuilder(
-                            valueListenable: _text,
-                            builder: (_, v, _) => IconButton.filled(
-                              tooltip: t('messages.send'),
-                              onPressed: v.text.trim().isEmpty || _sending
-                                  ? null
-                                  : () => _send({'body': EmoticonFormatter.finalize(v.text.trim())}),
-                              style: IconButton.styleFrom(
-                                backgroundColor: p.accent,
-                                foregroundColor: p.accentInk,
-                                disabledBackgroundColor: p.accent.withValues(alpha: 0.4),
-                                disabledForegroundColor: p.accentInk,
-                                minimumSize: const Size(46, 46),
+                            const SizedBox(width: 6),
+                            ValueListenableBuilder(
+                              valueListenable: _text,
+                              builder: (_, v, _) => IconButton.filled(
+                                tooltip: _editing != null ? t('messages.save_edit') : t('messages.send'),
+                                onPressed: _editing != null
+                                    ? (v.text.trim().isEmpty && !_editing!.hasAttachment ? null : _submitEdit)
+                                    : v.text.trim().isEmpty || _sending
+                                    ? null
+                                    : () => _send({'body': EmoticonFormatter.finalize(v.text.trim())}),
+                                style: IconButton.styleFrom(
+                                  backgroundColor: p.accent,
+                                  foregroundColor: p.accentInk,
+                                  disabledBackgroundColor: p.accent.withValues(alpha: 0.4),
+                                  disabledForegroundColor: p.accentInk,
+                                  minimumSize: const Size(46, 46),
+                                ),
+                                icon: Icon(_editing != null ? LucideIcons.check : LucideIcons.send, size: 22),
                               ),
-                              icon: const Icon(LucideIcons.send, size: 22),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -1626,7 +1717,10 @@ class _Bubble extends StatelessWidget {
                           Text(t('messages.failed'), style: font(12.5, weight: 700, color: p.danger)),
                         ],
                       ),
-                      _ => Text(time, style: font(12, color: p.inkMuted, tabular: true)),
+                      _ => Text(
+                        m.edited ? '$time · ${t('messages.edited')}' : time,
+                        style: font(12, color: p.inkMuted, tabular: true),
+                      ),
                     },
                   ),
               ],

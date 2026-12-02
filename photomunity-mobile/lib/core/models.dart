@@ -960,6 +960,7 @@ class ChatMessage {
           .map((e) => Reaction.fromJson(e as Map<String, dynamic>))
           .toList(),
       createdAt = _dt(j['created_at']),
+      editedAt = j['edited_at'] == null ? null : _dt(j['edited_at']),
       sendState = null,
       payload = null;
 
@@ -981,10 +982,19 @@ class ChatMessage {
        image = null,
        reactions = const [],
        createdAt = DateTime.now(),
+       editedAt = null,
        sendState = 'sending';
 
-  ChatMessage._copy(ChatMessage m, this.reactions, {String? state, bool keepState = true, MessageQuote? replyTo})
-    : sendState = keepState ? m.sendState : state,
+  ChatMessage._copy(
+    ChatMessage m,
+    this.reactions, {
+    String? state,
+    bool keepState = true,
+    MessageQuote? replyTo,
+    bool editBody = false,
+    String? body,
+    DateTime? editedAt,
+  }) : sendState = keepState ? m.sendState : state,
       payload = m.payload,
       id = m.id,
       conversationId = m.conversationId,
@@ -993,17 +1003,38 @@ class ChatMessage {
       sender = m.sender,
       system = m.system,
       senderId = m.senderId,
-      body = m.body,
+      body = editBody ? body : m.body,
       photo = m.photo,
       location = m.location,
       replyTo = replyTo ?? m.replyTo,
       image = m.image,
       gif = m.gif,
-      createdAt = m.createdAt;
+      createdAt = m.createdAt,
+      editedAt = editedAt ?? m.editedAt;
 
   ChatMessage withReactions(List<Reaction> r) => ChatMessage._copy(this, r);
   ChatMessage withReplyTo(MessageQuote q) => ChatMessage._copy(this, reactions, replyTo: q);
   ChatMessage withSendState(String? state) => ChatMessage._copy(this, reactions, state: state, keepState: false);
+
+  /// Düzenlemenin iyimser kopyası (sunucu yanıtı gelince gerçeğiyle değişir).
+  ChatMessage withEditedBody(String? body) =>
+      ChatMessage._copy(this, reactions, editBody: true, body: body, editedAt: DateTime.now());
+
+  /// Düzenleme süresi (sunucu: gönderimden sonra 15 dakika).
+  static const editWindow = Duration(minutes: 15);
+
+  /// Mesaj düzenlenebilir mi: kendi, sistem dışı, silinmemiş, gönderilmiş metinli mesaj, süre dolmamış.
+  bool canEdit(String? meId, {DateTime? now}) =>
+      meId != null &&
+      senderId == meId &&
+      !isSystem &&
+      !removed &&
+      !isLocal &&
+      body != null &&
+      (now ?? DateTime.now()).difference(createdAt) < editWindow;
+
+  /// Metin dışında içeriği var mı (varsa açıklaması boşaltılabilir).
+  bool get hasAttachment => photo != null || image != null || gif != null || location != null;
 
   /// null: gönderildi · 'sending': gidiyor · 'failed': gidemedi (yeniden denenebilir)
   final String? sendState;
@@ -1039,6 +1070,10 @@ class ChatMessage {
   final GifItem? gif;
   final List<Reaction> reactions;
   final DateTime createdAt;
+
+  /// Düzenlendiyse zamanı; null: hiç düzenlenmedi.
+  final DateTime? editedAt;
+  bool get edited => editedAt != null;
 
   /// Moderasyonla içeriği kaldırılmış mesaj.
   bool get removed =>

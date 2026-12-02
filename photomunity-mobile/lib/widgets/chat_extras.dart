@@ -163,6 +163,7 @@ Future<String?> showMessageMenu(
   required bool canCopy,
   String? myReaction,
   bool canDelete = false,
+  bool canEdit = false,
 }) {
   final t = L10n.of(context);
   return showGeneralDialog<String>(
@@ -244,6 +245,10 @@ Future<String?> showMessageMenu(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         item('reply', t('messages.reply'), LucideIcons.reply),
+                        if (canEdit) ...[
+                          Divider(height: 1, color: p.line),
+                          item('edit', t('messages.edit'), LucideIcons.pencil),
+                        ],
                         if (canCopy) ...[
                           Divider(height: 1, color: p.line),
                           item('copy', t('messages.copy'), LucideIcons.copy),

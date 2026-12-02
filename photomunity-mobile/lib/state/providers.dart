@@ -628,6 +628,15 @@ final realtimeProvider = Provider<RealtimeService>((ref) {
       }
     } else if (type == 'read' && cid != null) {
       ref.invalidate(conversationProvider(cid));
+    } else if (type == 'message_edited' && cid != null && e['message'] is Map) {
+      // Mesaj düzenlendi: açık sohbette yerinde değiştir; son mesajsa listedeki önizleme için listeyi tazele
+      if (MessagesController.open.contains(cid)) {
+        ref
+            .read(messagesProvider(cid).notifier)
+            .replaceMessage(ChatMessage.fromJson(e['message'] as Map<String, dynamic>));
+      }
+      ref.invalidate(conversationsProvider);
+      ref.invalidate(conversationProvider(cid));
     } else if (type == 'messages_deleted' && cid != null) {
       // Mesajlar herkesten silindi: açık sohbetten çıkar, listedeki önizlemeyi ve sayaçları tazele
       if (MessagesController.open.contains(cid)) {
@@ -674,6 +683,13 @@ void _groupEvent(Ref ref, String? type, String gid, Map<String, dynamic> e) {
       ref.invalidate(messageUnreadProvider);
       // Üyelik ya da ad/fotoğraf değişikliğini anlatan sistem mesajı: grup bilgisini tazele
       if (m.isSystem) refreshGroup();
+    case 'group_message_edited':
+      if (open && e['message'] is Map) {
+        ref
+            .read(messagesProvider(key).notifier)
+            .replaceMessage(ChatMessage.fromJson(e['message'] as Map<String, dynamic>));
+      }
+      ref.invalidate(groupsProvider);
     case 'group_reaction':
       if (open) ref.read(messagesProvider(key).notifier).setReactions(e['message_id'] as String, _reactions(e));
     case 'group_messages_deleted':
@@ -946,6 +962,49 @@ class MessagesController extends Notifier<MessagesState> {
               ? x.withReplyTo(MessageQuote(id: x.replyTo!.id, senderId: x.replyTo!.senderId, kind: 'deleted'))
               : x,
     ]);
+  }
+
+  /// Düzenlenmiş mesaj (WebSocket olayı, sunucu yanıtı ya da iyimser kopya): yerinde değişir;
+  /// onu alıntılayan mesajların alıntı önizlemesi de güncellenir.
+  void replaceMessage(ChatMessage m) {
+    if (!ref.mounted) return;
+    _set([
+      for (final x in state.items)
+        if (x.id == m.id)
+          m
+        else if (x.replyTo?.id == m.id && !x.replyTo!.deleted)
+          x.withReplyTo(MessageQuote(
+            id: x.replyTo!.id,
+            senderId: x.replyTo!.senderId,
+            kind: x.replyTo!.kind,
+            preview: m.body,
+          ))
+        else
+          x,
+    ]);
+  }
+
+  /// Kendi mesajımı düzenler (PATCH). İyimser: baloncuk hemen değişir; hata olursa eski hali geri gelir
+  /// ve hata yeniden fırlatılır.
+  Future<ChatMessage?> edit(String messageId, String body) async {
+    final old = state.items.where((x) => x.id == messageId).firstOrNull;
+    if (old == null) return null;
+    final text = body.trim();
+    if (text == (old.body ?? '')) return old; // değişiklik yok
+    final optimistic = old.withEditedBody(text.isEmpty ? null : text);
+    replaceMessage(optimistic);
+    try {
+      final res = await ref
+          .read(apiProvider)
+          .patch<Map<String, dynamic>>('${threadPath(conversationId)}/messages/$messageId', {'body': text});
+      final m = ChatMessage.fromJson(res);
+      replaceMessage(m);
+      return m;
+    } catch (_) {
+      // Yalnız iyimser kopya hâlâ duruyorsa geri al (arada gerçek zamanlı bir düzenleme gelmiş olabilir)
+      if (ref.mounted && state.items.any((x) => identical(x, optimistic))) replaceMessage(old);
+      rethrow;
+    }
   }
 
   /// Kendi mesajlarımı herkesten siler. İyimser: hemen kaybolur, hata olursa geri gelir (hata yeniden fırlatılır).
