@@ -1,11 +1,14 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
+import 'dart:io';
+import 'dart:ui' show ImageByteFormat, ImageFilter, instantiateImageCodec;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:pasteboard/pasteboard.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../core/l10n.dart';
 import '../core/models.dart';
@@ -359,17 +362,128 @@ Future<XFile?> pickChatImage(ImageSource source) => ImagePicker().pickImage(
 );
 
 /// `/me/images/upload-url` ile yükler ve depolama anahtarını döner. [kind]: message | group.
-Future<String?> uploadMyImage(WidgetRef ref, XFile picked, String kind) async {
+Future<String?> uploadMyImage(WidgetRef ref, XFile picked, String kind, {String contentType = 'image/jpeg'}) async {
   final api = ref.read(apiProvider);
   final size = await picked.length();
   final slot = await api.post<Map<String, dynamic>>('/me/images/upload-url', {
     'kind': kind,
-    'content_type': 'image/jpeg',
+    'content_type': contentType,
     'size_bytes': size,
   });
   final fields = (slot['fields'] as Map).map((k, v) => MapEntry('$k', '$v'));
-  await api.uploadToStorage(slot['upload_url'] as String, fields, picked.path, 'image.jpg', (_) {});
+  final ext = _imageExt[contentType] ?? 'jpg';
+  await api.uploadToStorage(slot['upload_url'] as String, fields, picked.path, 'image.$ext', (_) {});
   return fields['key'];
+}
+
+const _imageExt = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic'};
+
+/// Dosya başlığından görsel türü (sunucunun kabul ettikleri); tanınmazsa null.
+String? imageMimeOf(Uint8List b) {
+  if (b.length < 12) return null;
+  if (b[0] == 0xFF && b[1] == 0xD8) return 'image/jpeg';
+  if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) return 'image/png';
+  if (b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46 && b[8] == 0x57 && b[9] == 0x45) return 'image/webp';
+  final brand = String.fromCharCodes(b.sublist(4, 12));
+  if (brand.startsWith('ftyphei') || brand.startsWith('ftypmif1') || brand.startsWith('ftyphev')) return 'image/heic';
+  return null;
+}
+
+/// Panodan ya da klavyeden (GIF/çıkartma klavyeleri) gelen görseli sohbet görseli olarak yükler.
+/// GIF gibi desteklenmeyen biçimler PNG'ye çevrilir (ilk kare).
+Future<String?> uploadChatImageBytes(WidgetRef ref, Uint8List bytes) async {
+  var data = bytes;
+  var mime = imageMimeOf(data);
+  if (mime == null) {
+    final codec = await instantiateImageCodec(data);
+    final frame = await codec.getNextFrame();
+    final png = await frame.image.toByteData(format: ImageByteFormat.png);
+    if (png == null) return null;
+    data = png.buffer.asUint8List();
+    mime = 'image/png';
+  }
+  final dir = await getTemporaryDirectory();
+  final file = File('${dir.path}/paste_${DateTime.now().microsecondsSinceEpoch}.${_imageExt[mime]}');
+  await file.writeAsBytes(data, flush: true);
+  try {
+    return await uploadMyImage(ref, XFile(file.path), 'message', contentType: mime);
+  } finally {
+    unawaited(file.delete().catchError((_) => file));
+  }
+}
+
+/// Panoda görsel var mı (içeriği okumadan; iOS'ta "yapıştırma izni" sorulmaz).
+class ClipboardImage {
+  static const _channel = MethodChannel('photomunity/clipboard');
+
+  static Future<bool> available() async {
+    if (!Platform.isIOS && !Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('hasImage') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Panodaki görsel (iOS kullanıcıya yapıştırma iznini sorabilir).
+  static Future<Uint8List?> read() async {
+    try {
+      return await Pasteboard.image;
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// Yazarken ifade (":D", "<3"…) boşluk/satır sonuyla bitince emojiye çevrilir.
+/// Yalnız tek başına duran simgeler: metnin başında ya da boşluktan sonra ("10:30", "http://" etkilenmez).
+class EmoticonFormatter extends TextInputFormatter {
+  static const map = {
+    ':D': '😄',
+    ':)': '🙂',
+    ':-)': '🙂',
+    ':(': '🙁',
+    ':-(': '🙁',
+    ';)': '😉',
+    ':P': '😛',
+    ':p': '😛',
+    ':O': '😮',
+    ':o': '😮',
+    ":'(": '😢',
+    '<3': '❤️',
+    'XD': '😆',
+    'xD': '😆',
+    ':*': '😘',
+    ':|': '😐',
+  };
+
+  static final _space = RegExp(r'\s');
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final sel = newValue.selection;
+    if (!sel.isValid || !sel.isCollapsed) return newValue;
+    if (newValue.composing.isValid && !newValue.composing.isCollapsed) return newValue; // IME harf birleştiriyor
+    final cur = sel.baseOffset;
+    if (cur <= 1 || newValue.text.length != oldValue.text.length + 1) return newValue;
+    final typed = newValue.text[cur - 1];
+    if (typed != ' ' && typed != '\n') return newValue;
+    final end = cur - 1;
+    final start = newValue.text.substring(0, end).lastIndexOf(_space) + 1;
+    final emoji = map[newValue.text.substring(start, end)];
+    if (emoji == null) return newValue;
+    return TextEditingValue(
+      text: newValue.text.replaceRange(start, end, emoji),
+      selection: TextSelection.collapsed(offset: start + emoji.length + 1),
+    );
+  }
+
+  /// Gönderirken sondaki simge (arkasından boşluk yazılmamış) da çevrilir.
+  static String finalize(String text) {
+    final start = text.lastIndexOf(_space) + 1;
+    final emoji = map[text.substring(start)];
+    return emoji == null ? text : text.replaceRange(start, text.length, emoji);
+  }
 }
 
 /// Yazı alanının altında açılan GIF / çıkartma paneli (GIPHY).

@@ -14,12 +14,14 @@ import '../core/api_client.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
 import '../core/theme.dart';
+import '../state/call_controller.dart';
 import '../state/providers.dart';
 import '../widgets/common.dart';
 import '../widgets/design.dart';
 import '../widgets/intro.dart';
 import '../widgets/chat_extras.dart';
 import '../widgets/community_widgets.dart' show pickMyPhoto;
+import 'call_screen.dart';
 
 part 'group_screens.dart';
 
@@ -353,7 +355,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       }
     });
     _maybeRedirectToExisting();
+    _focus.addListener(() {
+      if (_focus.hasFocus) _checkClipboard();
+    });
+    _life = AppLifecycleListener(onResume: _checkClipboard);
+    _checkClipboard();
   }
+
+  AppLifecycleListener? _life;
 
   Future<void> _maybeRedirectToExisting() async {
     final u = widget.username;
@@ -369,6 +378,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   void dispose() {
     if (widget.groupId != null) openGroups.remove(widget.groupId);
+    _life?.dispose();
     _text.dispose();
     _scroll.dispose();
     _focus.dispose();
@@ -547,6 +557,38 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     setState(() => _uploading = true);
     try {
       final key = await pickAndUploadChatImage(ref, source);
+      if (key != null) await _send({'image_key': key});
+    } catch (e) {
+      if (mounted) toast(context, errorText(context, e));
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  /// Panoda görsel var mı (uzun basma menüsü için; içerik okunmaz).
+  bool _clipboardImage = false;
+
+  Future<void> _checkClipboard() async {
+    final has = await ClipboardImage.available();
+    if (mounted && has != _clipboardImage) setState(() => _clipboardImage = has);
+  }
+
+  Future<void> _pastePhoto() async {
+    final bytes = await ClipboardImage.read();
+    if (!mounted) return;
+    if (bytes == null || bytes.isEmpty) {
+      toast(context, L10n.of(context)('messages.paste_empty'));
+      return;
+    }
+    await _sendImageBytes(bytes);
+  }
+
+  /// Yapıştırılan ya da klavyeden eklenen görsel: galeri görseliyle aynı yükleme ve gönderim.
+  Future<void> _sendImageBytes(Uint8List bytes) async {
+    if (_uploading) return;
+    setState(() => _uploading = true);
+    try {
+      final key = await uploadChatImageBytes(ref, bytes);
       if (key != null) await _send({'image_key': key});
     } catch (e) {
       if (mounted) toast(context, errorText(context, e));
@@ -952,6 +994,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ),
           ),
           actions: [
+            // Arama: yalnız kabul edilmiş birebir sohbette ve sunucuda aramalar açıksa
+            if (c != null && c.status == 'accepted' && (ref.watch(callsEnabledProvider).asData?.value ?? false)) ...[
+              IconButton(
+                tooltip: t('calls.voice_call'),
+                onPressed: () => startCall(context, ref, conversationId: c.id, peer: other, video: false),
+                icon: const Icon(LucideIcons.phone),
+              ),
+              IconButton(
+                tooltip: t('calls.video_call'),
+                onPressed: () => startCall(context, ref, conversationId: c.id, peer: other, video: true),
+                icon: const Icon(LucideIcons.video),
+              ),
+            ],
             if (c != null)
               PopupMenuButton<String>(
                 onSelected: (v) => _act(v, other),
@@ -1013,7 +1068,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                 padding: const EdgeInsets.symmetric(vertical: 10),
                                 child: Text(_day(m.createdAt, locale), style: font(13, weight: 600, color: p.inkMuted)),
                               ),
-                            if (m.isSystem)
+                            if (m.system?.call != null)
+                              CallHistoryLine(
+                                summary: m.system!.call!,
+                                mine: m.system!.actor?.id == me?.id,
+                                onCallBack: c == null || other == null
+                                    ? null
+                                    : () => startCall(
+                                        context,
+                                        ref,
+                                        conversationId: c.id,
+                                        peer: other,
+                                        video: m.system!.call!.video,
+                                      ),
+                              )
+                            else if (m.isSystem)
                               _SystemLine(text: systemText(t, m, me?.id))
                             else
                             _Swipe(
@@ -1134,7 +1203,32 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                               focusNode: _focus,
                               onTap: () {
                                 if (_gifOpen) setState(() => _gifOpen = false);
+                                _checkClipboard();
                               },
+                              inputFormatters: [EmoticonFormatter()],
+                              // Panoda görsel varsa uzun basma menüsünde "Fotoğrafı yapıştır"
+                              contextMenuBuilder: (ctx, editable) => AdaptiveTextSelectionToolbar.buttonItems(
+                                anchors: editable.contextMenuAnchors,
+                                buttonItems: [
+                                  ...editable.contextMenuButtonItems,
+                                  if (_clipboardImage && !_uploading)
+                                    ContextMenuButtonItem(
+                                      label: t('messages.paste_photo'),
+                                      onPressed: () {
+                                        editable.hideToolbar();
+                                        _pastePhoto();
+                                      },
+                                    ),
+                                ],
+                              ),
+                              // Klavyeden görsel/GIF ekleme (Android klavyeleri, çıkartma panoları)
+                              contentInsertionConfiguration: ContentInsertionConfiguration(
+                                allowedMimeTypes: const ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+                                onContentInserted: (content) {
+                                  final data = content.data;
+                                  if (data != null && data.isNotEmpty) _sendImageBytes(data);
+                                },
+                              ),
                               minLines: 1,
                               maxLines: 5,
                               maxLength: 4000,
@@ -1169,7 +1263,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             valueListenable: _text,
                             builder: (_, v, _) => IconButton.filled(
                               tooltip: t('messages.send'),
-                              onPressed: v.text.trim().isEmpty || _sending ? null : () => _send({'body': v.text.trim()}),
+                              onPressed: v.text.trim().isEmpty || _sending
+                                  ? null
+                                  : () => _send({'body': EmoticonFormatter.finalize(v.text.trim())}),
                               style: IconButton.styleFrom(
                                 backgroundColor: p.accent,
                                 foregroundColor: p.accentInk,

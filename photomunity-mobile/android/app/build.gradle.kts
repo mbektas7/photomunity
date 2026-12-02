@@ -58,6 +58,7 @@ android {
         release {
             // key.properties yoksa yerel denemeler için debug anahtarı; Play Store'a yüklenemez.
             signingConfig = signingConfigs.getByName(if (hasReleaseKey) "release" else "debug")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 }

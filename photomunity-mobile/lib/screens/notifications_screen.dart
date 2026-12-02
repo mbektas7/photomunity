@@ -116,6 +116,7 @@ class _Tile extends StatelessWidget {
                       'plan_reminder' => LucideIcons.calendarClock,
                       'plan_weather' => LucideIcons.cloudRain,
                       'plan_join' => LucideIcons.userPlus,
+                      'call_missed' => LucideIcons.phoneMissed,
                       _ => LucideIcons.image,
                     }, size: 19, color: p.surface),
                   ),

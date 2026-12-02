@@ -10,6 +10,7 @@ import '../core/monetization.dart';
 import '../core/realtime.dart';
 import '../core/token_store.dart';
 import '../core/weather.dart';
+import 'call_controller.dart';
 
 final tokenStoreProvider = Provider((ref) => TokenStore());
 
@@ -50,6 +51,7 @@ final pushProvider = Provider<PushService>((ref) {
     onOpen: (data) =>
         ref.read(pendingRouteProvider.notifier).open(routeFor(data)),
     onForeground: () => ref.invalidate(unreadCountProvider),
+    inCall: (id) => ref.read(callProvider.notifier).inCall(id),
   );
   ref.onDispose(push.dispose);
   return push;
@@ -606,6 +608,10 @@ final realtimeProvider = Provider<RealtimeService>((ref) {
       for (final id in MessagesController.open.toList()) {
         ref.read(messagesProvider(id).notifier).syncLatest();
       }
+      // Kopukken çalan/biten aramayı yakala
+      ref.read(callProvider.notifier).reconcile();
+    } else if (type == 'call' && e['call'] is Map) {
+      ref.read(callProvider.notifier).onRealtime(CallInfo.fromJson(e['call'] as Map<String, dynamic>));
     } else if (type == 'message' && cid != null) {
       // Yalnız ekranda açık sohbetin önbelleği güncellenir; diğerleri açılınca sunucudan yüklenir
       if (MessagesController.open.contains(cid)) {

@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/l10n.dart';
 import 'core/theme.dart';
 import 'router.dart';
+import 'screens/call_screen.dart';
+import 'state/call_controller.dart';
 import 'state/providers.dart';
 
 class PhotomunityApp extends ConsumerWidget {
@@ -34,6 +36,12 @@ class PhotomunityApp extends ConsumerWidget {
       if (route == null) return;
       ref.read(pendingRouteProvider.notifier).clear();
       if (ref.read(authProvider).asData?.value != null) router.push(route);
+    });
+    // Arama ekranı: gelen/giden arama başlayınca (oturum açılış yönlendirmesi bittikten sonra) açılır
+    ref.listen(callProvider, (prev, next) {
+      if (next == null || !next.showScreen || next.phase == CallPhase.ended) return;
+      if (prev != null && prev.call.id == next.call.id && prev.showScreen) return;
+      openCallScreen(router);
     });
     return MaterialApp.router(
       title: 'Photomunity',

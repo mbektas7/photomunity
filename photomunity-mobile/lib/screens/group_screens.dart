@@ -7,6 +7,7 @@ part of 'messages_screens.dart';
 String systemText(L10n t, ChatMessage m, String? meId) {
   final s = m.system;
   if (s == null) return '';
+  if (s.call != null) return callSummaryText(t, s.call!);
   final actorMe = s.actor?.id == meId && s.actor != null;
   final targetMe = s.target?.id == meId && s.target != null;
   final args = <String, Object>{

@@ -1,7 +1,7 @@
 name: photomunity
 description: Photomunity — fotoğrafçılar için topluluk uygulaması.
 publish_to: none
-version: 1.0.0+22
+version: 1.0.0+23
 
 environment:
   sdk: ^3.9.0
@@ -38,6 +38,10 @@ dependencies:
   path_provider: ^2.1.6
   qr: ^4.0.1
   audioplayers: ^6.8.1
+  livekit_client: ^2.14.0
+  flutter_callkit_incoming: ^3.1.6
+  permission_handler: ^13.0.2
+  pasteboard: ^0.6.2
 
 dev_dependencies:
   flutter_test:

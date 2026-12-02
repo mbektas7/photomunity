@@ -1,6 +1,7 @@
 package app.photomunity.photomunity
 
 import android.app.NotificationChannel
+import android.content.ClipboardManager
 import android.app.NotificationManager
 import android.content.ContentResolver
 import android.media.AudioAttributes
@@ -8,11 +9,33 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         createNotificationChannels()
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        // Panoda görsel var mı (sohbette "Fotoğrafı yapıştır" seçeneği için; içerik okunmaz)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "photomunity/clipboard").setMethodCallHandler { call, result ->
+            if (call.method == "hasImage") {
+                val clip = getSystemService(ClipboardManager::class.java)
+                val desc = clip?.primaryClipDescription
+                var has = false
+                if (desc != null) {
+                    for (i in 0 until desc.mimeTypeCount) {
+                        if (desc.getMimeType(i).startsWith("image/")) has = true
+                    }
+                }
+                result.success(has)
+            } else {
+                result.notImplemented()
+            }
+        }
     }
 
     /**

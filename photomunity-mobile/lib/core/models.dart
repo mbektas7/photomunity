@@ -79,7 +79,11 @@ class Me extends UserCard {
     this.hasPhotos = false,
     this.defaultLicense = 'all_rights',
     this.defaultDownloadsDisabled = false,
+    this.callPermission = 'everyone',
   });
+
+  /// Beni kimler arayabilir: everyone (mesajlaştığım herkes) | following | nobody.
+  final String callPermission;
 
   /// Yüklemede varsayılan kullanım hakkı ve indirme ayarı (Revizyon 7).
   final String defaultLicense;
@@ -137,6 +141,7 @@ class Me extends UserCard {
       hasPhotos: j['has_photos'] as bool? ?? false,
       defaultLicense: j['default_license'] as String? ?? 'all_rights',
       defaultDownloadsDisabled: j['default_downloads_disabled'] as bool? ?? false,
+      callPermission: j['call_permission'] as String? ?? 'everyone',
     );
   }
 }
@@ -866,13 +871,64 @@ class SystemEvent {
     : code = j['code'] as String,
       actor = j['actor'] == null ? null : UserCard.fromJson(j['actor'] as Map<String, dynamic>),
       target = j['target'] == null ? null : UserCard.fromJson(j['target'] as Map<String, dynamic>),
-      name = _opt(j['name']);
+      name = _opt(j['name']),
+      call = j['call'] == null ? null : CallSummary.fromJson(j['call'] as Map<String, dynamic>);
   final String code;
+
+  /// code == 'call': birebir sohbetteki arama kaydı (actor = arayan).
+  final CallSummary? call;
 
   /// İşlemi yapan (otomatik yönetici devrinde null).
   final UserCard? actor;
   final UserCard? target;
   final String? name;
+}
+
+/// Sohbetteki arama kaydı: `system.call`.
+class CallSummary {
+  CallSummary.fromJson(Map<String, dynamic> j)
+    : kind = j['kind'] as String? ?? 'audio',
+      status = j['status'] as String? ?? 'completed',
+      durationSec = j['duration_sec'] as int?;
+  final String kind; // video | audio
+  final String status; // completed | missed | declined | cancelled
+  final int? durationSec;
+  bool get video => kind == 'video';
+}
+
+/// `CallOut`: birebir görüntülü/sesli arama (LiveKit odası = arama kimliği).
+class CallInfo {
+  CallInfo.fromJson(Map<String, dynamic> j)
+    : id = j['id'] as String,
+      conversationId = j['conversation_id'] as String,
+      kind = j['kind'] as String? ?? 'audio',
+      status = j['status'] as String,
+      caller = UserCard.fromJson(j['caller'] as Map<String, dynamic>),
+      callee = UserCard.fromJson(j['callee'] as Map<String, dynamic>),
+      createdAt = _dt(j['created_at']),
+      answeredAt = j['answered_at'] == null ? null : _dt(j['answered_at']),
+      endedAt = j['ended_at'] == null ? null : _dt(j['ended_at']),
+      durationSec = j['duration_sec'] as int?,
+      url = _opt(j['url']),
+      token = _opt(j['token']);
+  final String id;
+  final String conversationId;
+  final String kind; // video | audio
+  final String status; // ringing | ongoing | ended | declined | missed | cancelled
+  final UserCard caller;
+  final UserCard callee;
+  final DateTime createdAt;
+  final DateTime? answeredAt;
+  final DateTime? endedAt;
+  final int? durationSec;
+
+  /// LiveKit sunucusu ve bu katılımcının jetonu (yalnız POST /calls, accept ve GET yanıtlarında).
+  final String? url;
+  final String? token;
+
+  bool get video => kind == 'video';
+  bool get finished => status != 'ringing' && status != 'ongoing';
+  UserCard other(String meId) => caller.id == meId ? callee : caller;
 }
 
 class ChatMessage {

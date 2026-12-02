@@ -1,5 +1,8 @@
 import 'package:audioplayers/audioplayers.dart';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
@@ -9,6 +12,7 @@ import '../core/api_client.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
 import '../core/theme.dart';
+import '../state/call_controller.dart';
 import '../state/providers.dart';
 import '../widgets/ad_widgets.dart';
 import '../widgets/common.dart';
@@ -111,6 +115,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const SizedBox(height: 36),
                 _LicenseDefaults(me: me),
                 const SizedBox(height: 36),
+                if (ref.watch(callsEnabledProvider).asData?.value ?? false) ...[
+                  _PrivacySection(me: me),
+                  const SizedBox(height: 36),
+                ],
                 const _NotificationSettings(),
                 const SizedBox(height: 36),
                 const _AccountSection(),
@@ -752,10 +760,102 @@ const _pushTypes = [
   'contest_updated',
   'group_invite',
   'new_group_message',
+  'call_missed',
 ];
 
 /// Sunucu ayarlarında olmadan gösterilmeyen (yeni) türler.
-const _newPushTypes = {'plan_join', 'contest_updated', 'group_invite', 'new_group_message'};
+const _newPushTypes = {'plan_join', 'contest_updated', 'group_invite', 'new_group_message', 'call_missed'};
+
+/// Gizlilik: beni kimler arayabilir (PATCH /me {call_permission}).
+class _PrivacySection extends ConsumerStatefulWidget {
+  const _PrivacySection({required this.me});
+  final Me me;
+
+  @override
+  ConsumerState<_PrivacySection> createState() => _PrivacySectionState();
+}
+
+class _PrivacySectionState extends ConsumerState<_PrivacySection> {
+  static const _options = ['everyone', 'following', 'nobody'];
+  String? _local;
+  bool? _fullScreen; // Android 14+: kilit ekranında tam ekran gelen arama izni
+
+  @override
+  void initState() {
+    super.initState();
+    _checkFullScreen();
+  }
+
+  Future<void> _checkFullScreen() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final ok = await FlutterCallkitIncoming.canUseFullScreenIntent();
+      if (mounted) setState(() => _fullScreen = ok);
+    } catch (_) {}
+  }
+
+  Future<void> _select(String v, String previous) async {
+    setState(() => _local = v);
+    try {
+      final res = await ref.read(apiProvider).patch<Map<String, dynamic>>('/me', {'call_permission': v});
+      ref.read(authProvider.notifier).setMe(Me.fromJson(res));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _local = previous);
+      toast(context, errorText(context, e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = L10n.of(context);
+    final p = context.palette;
+    final current = _local ?? widget.me.callPermission;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionTitle(t('settings.privacy'), lead: t('settings.privacy_lead')),
+        const SizedBox(height: 12),
+        Text(t('settings.call_permission'), style: font(15, weight: 700, color: p.ink)),
+        const SizedBox(height: 2),
+        Text(t('settings.call_permission_hint'), style: font(13, color: p.inkMuted)),
+        const SizedBox(height: 4),
+        RadioGroup<String>(
+          groupValue: current,
+          onChanged: (v) {
+            if (v != null && v != current) _select(v, current);
+          },
+          child: Column(
+            children: [
+              for (final o in _options)
+                RadioListTile<String>(
+                  contentPadding: EdgeInsets.zero,
+                  value: o,
+                  title: Text(t('settings.call_permission.$o'), style: font(15, color: p.ink)),
+                ),
+            ],
+          ),
+        ),
+        if (_fullScreen == false) ...[
+          const SizedBox(height: 8),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(t('settings.full_screen_calls'), style: font(15, color: p.ink)),
+            subtitle: Text(t('settings.full_screen_calls_hint'), style: font(13, color: p.inkMuted)),
+            trailing: const Icon(LucideIcons.chevronRight),
+            onTap: () async {
+              try {
+                await FlutterCallkitIncoming.requestFullIntentPermission();
+              } catch (_) {}
+              await Future<void>.delayed(const Duration(seconds: 1));
+              _checkFullScreen();
+            },
+          ),
+        ],
+      ],
+    );
+  }
+}
 
 /// Bilgilendirme e-postaları (hesap güvenliği e-postaları kapatılamaz).
 const _emailTypes = ['contest_updated'];

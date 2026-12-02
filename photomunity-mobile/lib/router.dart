@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart';
 import 'widgets/design.dart';
 import 'widgets/intro.dart';
 import 'screens/auth_screens.dart';
+import 'screens/call_screen.dart';
 import 'screens/community_screens.dart';
 import 'screens/contest_screens.dart';
 import 'screens/explore_screen.dart';
@@ -442,6 +443,12 @@ final routerProvider = Provider<GoRouter>((ref) {
           module: 'messages',
           child: ConversationsScreen(key: ValueKey(s.uri.toString()), tab: s.uri.queryParameters['tab']),
         ),
+      ),
+      // Gelen/giden arama ve görüşme (tam ekran, alttaki sekmelerin üstünde)
+      GoRoute(
+        path: '/call',
+        parentNavigatorKey: _rootKey,
+        pageBuilder: (_, _) => const MaterialPage(fullscreenDialog: true, child: CallScreen()),
       ),
       GoRoute(
         path: '/messages/groups/new',
