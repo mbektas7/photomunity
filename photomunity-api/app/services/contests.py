@@ -134,3 +134,49 @@ async def entry_counts(db: AsyncSession, contest_ids: list[uuid.UUID]) -> dict[u
     rows = await db.execute(select(ContestEntry.contest_id, func.count()).where(
         ContestEntry.contest_id.in_(contest_ids), ContestEntry.disqualified.is_(False)).group_by(ContestEntry.contest_id))
     return dict(rows.all())
+
+
+DATE_FIELDS = ("submission_deadline", "voting_end", "results_at")
+# Yayından sonra değişmeyen alanlar: yarışma ortasında değerlendirme biçimi/anonimlik değişirse katılımcıya haksızlık olur
+LOCKED_AFTER_PUBLISH = ("judging_mode", "anonymous", "min_votes")
+
+
+def published_update_error(c: Contest, data: dict, now: datetime | None = None) -> tuple[int, str] | None:
+    """Yayınlanmış yarışmada PATCH verisini denetler; sorun varsa (durum kodu, hata kodu) döner.
+
+    Kurallar: bitmiş/sonuçlanmış yarışma değişmez; judging_mode/anonymous/min_votes değişmez; geçmişte kalan bir tarih
+    taşınamaz; yeni tarih ileri bir tarih olmalı; sıra son gönderim < oylama bitişi ≤ sonuç ilanı korunur.
+    Gönderilen değer mevcut değerle aynıysa değişiklik sayılmaz (formun tamamını göndermek sorun olmaz)."""
+    now = now or utcnow()
+    if c.finalized_at is not None or c.cancelled_at is not None or contest_status(c, now) == "finished":
+        return 409, "contest_locked"
+    for k in LOCKED_AFTER_PUBLISH:
+        if k in data and data[k] is not None and data[k] != getattr(c, k):
+            return 409, "contest_locked"
+    new = {}
+    for k in DATE_FIELDS:
+        if data.get(k) is None:
+            continue
+        old_v, new_v = as_aware(getattr(c, k)), as_aware(data[k])
+        if new_v == old_v:
+            continue
+        if old_v <= now:
+            return 409, "contest_phase_passed"
+        if new_v <= now:
+            return 422, "invalid_dates"
+        new[k] = new_v
+    merged = {k: new.get(k, as_aware(getattr(c, k))) for k in DATE_FIELDS}
+    if not validate_dates(merged["submission_deadline"], merged["voting_end"], merged["results_at"], require_future=False):
+        return 422, "invalid_dates"
+    return None
+
+
+async def contest_update_recipients(db: AsyncSession, contest: Contest) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
+    """(e-posta + bildirim alacaklar: geçerli katılımcılar ve hesabı bağlı jüri, yalnız bildirim alacak topluluk üyeleri)."""
+    entrants = set(await db.scalars(select(ContestEntry.user_id).where(
+        ContestEntry.contest_id == contest.id, ContestEntry.disqualified.is_(False))))
+    judges = set(await db.scalars(select(ContestJudge.user_id).where(
+        ContestJudge.contest_id == contest.id, ContestJudge.user_id.is_not(None))))
+    members = set(await db.scalars(select(CommunityMember.user_id).where(CommunityMember.community_id == contest.community_id)))
+    direct = entrants | judges
+    return direct, members - direct

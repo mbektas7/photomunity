@@ -12,7 +12,7 @@ from app.core.security import utcnow
 from app.models import DeviceToken, Notification, User
 from app.schemas import DeviceIn, MarkReadIn, NotificationOut, NotificationPage, NotificationPhoto, NotificationSettings, UserCard
 from app.services import storage
-from app.services.notifications import PUSH_DEFAULTS, render
+from app.services.notifications import EMAIL_DEFAULTS, PUSH_DEFAULTS, render
 
 router = APIRouter(tags=["notifications"])
 
@@ -81,7 +81,9 @@ async def unregister_device(token: str, user: User = Depends(get_current_user), 
 
 def _settings(user: User) -> NotificationSettings:
     saved = (user.notification_prefs or {}).get("push", {})
-    return NotificationSettings(push={k: bool(saved.get(k, v)) for k, v in PUSH_DEFAULTS.items()})
+    saved_email = (user.notification_prefs or {}).get("email", {})
+    return NotificationSettings(push={k: bool(saved.get(k, v)) for k, v in PUSH_DEFAULTS.items()},
+                                email={k: bool(saved_email.get(k, v)) for k, v in EMAIL_DEFAULTS.items()})
 
 
 @router.get("/me/notification-settings", response_model=NotificationSettings)
@@ -93,6 +95,8 @@ async def get_settings_(user: User = Depends(get_current_user)):
 async def update_settings(body: NotificationSettings, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     push = {**(user.notification_prefs or {}).get("push", {})}
     push.update({k: bool(v) for k, v in body.push.items() if k in PUSH_DEFAULTS})
-    user.notification_prefs = {**(user.notification_prefs or {}), "push": push}
+    email = {**(user.notification_prefs or {}).get("email", {})}
+    email.update({k: bool(v) for k, v in body.email.items() if k in EMAIL_DEFAULTS})
+    user.notification_prefs = {**(user.notification_prefs or {}), "push": push, "email": email}
     await db.commit()
     return _settings(user)

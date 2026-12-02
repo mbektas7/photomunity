@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    JSON, BigInteger, Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text,
+    JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text,
     UniqueConstraint, Uuid, false, func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -507,10 +507,19 @@ class ConversationRead(Base):
 
 
 class Message(Base):
+    """Birebir sohbet (conversation_id) ya da grup (group_id) mesajı; ikisinden tam olarak biri doludur."""
+
     __tablename__ = "messages"
+    __table_args__ = (
+        CheckConstraint("(conversation_id IS NULL) <> (group_id IS NULL)", name="ck_messages_one_parent"),
+        Index("ix_messages_group_created", "group_id", "created_at"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    conversation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
+    group_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("chat_groups.id", ondelete="CASCADE"))
+    # Grup sistem olayı ("X gruba katıldı"): {"code", "actor_id", "target_id", "name"}; body/görsel yoktur
+    system: Mapped[dict | None] = mapped_column(JSON)
     sender_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     body: Mapped[str | None] = mapped_column(Text)
     photo_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("photos.id", ondelete="SET NULL"))
@@ -527,6 +536,36 @@ class Message(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     photo: Mapped["Photo | None"] = relationship(lazy="raise")
+
+
+class ChatGroup(Base):
+    """Grup sohbeti. Üyelik davetle olur: davetli kabul edene kadar mesajları göremez."""
+
+    __tablename__ = "chat_groups"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(60))
+    photo: Mapped[dict | None] = mapped_column(JSON)  # {"key","width","height"} — kırpılmamış WebP
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, server_default=func.now(), onupdate=_now)
+    last_message_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, server_default=func.now(), index=True)
+
+
+class ChatGroupMember(Base):
+    __tablename__ = "chat_group_members"
+
+    group_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("chat_groups.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    role: Mapped[str] = mapped_column(String(10), default="member")  # admin | member
+    status: Mapped[str] = mapped_column(String(10), default="invited", index=True)  # invited | active
+    invited_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    muted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    created_at: Mapped[datetime] = _created()
+    joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # okundu bilgisi
+
+    user: Mapped[User] = relationship(foreign_keys=[user_id], lazy="raise")
 
 
 class MessageReaction(Base):

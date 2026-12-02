@@ -388,12 +388,13 @@ class DeviceIn(BaseModel):
 
 
 class NotificationSettings(BaseModel):
-    push: dict[str, bool]
+    push: dict[str, bool] = Field(default_factory=dict)
+    email: dict[str, bool] = Field(default_factory=dict)  # bilgilendirme e-postaları (ör. contest_updated)
 
 
 # ---------- Profil görselleri ----------
 class ProfileImageUploadIn(BaseModel):
-    kind: Literal["avatar", "cover", "message"]  # message: sohbete galeriden/kameradan gönderilecek görsel
+    kind: Literal["avatar", "cover", "message", "group"]  # message: sohbete gönderilecek görsel; group: grup fotoğrafı
     content_type: str
     size_bytes: int = Field(gt=0)
 
@@ -592,6 +593,7 @@ class EntryOut(BaseModel):
     my_note: str | None = None
     exif: ExifOut | None = None  # jüri ve seçmen için çekim bilgisi (konum içermez)
     mine: bool = False  # anonim değerlendirmede de kişi kendi karesini tanır (kendine oy veremez)
+    created_at: datetime | None = None  # katılım zamanı
 
 
 class ContestOut(ContestCard):
@@ -694,10 +696,22 @@ class StartConversationIn(MessageIn):
     username: str
 
 
+class SystemEventOut(BaseModel):
+    """Grup sistem mesajı: created | joined | left | removed | renamed | photo_changed | photo_removed | promoted | demoted."""
+    code: str
+    actor: UserCard | None = None  # işlemi yapan (left/joined'de kişinin kendisi; otomatik devirde null)
+    target: UserCard | None = None  # removed / promoted / demoted için etkilenen kişi
+    name: str | None = None  # created / renamed için grup adı
+
+
 class MessageOut(BaseModel):
     id: uuid.UUID
-    conversation_id: uuid.UUID
+    conversation_id: uuid.UUID | None  # birebir sohbet mesajında dolu
+    group_id: uuid.UUID | None = None  # grup mesajında dolu
+    kind: str = "text"  # text | photo | image | gif | location | system
     sender_id: uuid.UUID
+    sender: UserCard | None = None  # yalnız grup mesajlarında (birebirde istemci karşı tarafı zaten bilir)
+    system: SystemEventOut | None = None
     body: str | None
     photo: PhotoCard | None = None
     location: LocationIn | None = None
@@ -754,6 +768,75 @@ class ConversationOut(BaseModel):
 class MessagePage(BaseModel):
     items: list[MessageOut]
     next_cursor: str | None
+
+
+# ---------- Grup sohbetleri ----------
+class GroupIn(BaseModel):
+    name: str = Field(max_length=200)
+    member_usernames: list[str] = Field(default_factory=list, max_length=49)
+
+
+class GroupUpdate(BaseModel):
+    name: str = Field(max_length=200)  # boşluklar sadeleştirilir; 1–60 karakter (422 invalid_group_name)
+
+
+class GroupPhotoIn(BaseModel):
+    key: str = Field(max_length=300)  # /me/images/upload-url (kind "group") ile yüklenen dosya
+
+
+class GroupInvitesIn(BaseModel):
+    usernames: list[str] = Field(min_length=1, max_length=49)
+
+
+class GroupMemberRoleIn(BaseModel):
+    role: Literal["admin", "member"]
+
+
+class GroupMeIn(BaseModel):
+    muted: bool
+
+
+class InviteSkip(BaseModel):
+    username: str
+    code: str  # not_found | cannot_message | already_member | already_invited
+
+
+class GroupOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    photo: ImageVariant | None
+    created_by: uuid.UUID | None
+    created_at: datetime
+    updated_at: datetime
+    last_message_at: datetime
+    my_role: str  # admin | member
+    my_status: str  # active | invited
+    muted: bool
+    invited_by: UserCard | None = None  # davetliye kimin davet ettiği
+    member_count: int  # aktif üyeler
+    invited_count: int  # bekleyen davetler
+    members_preview: list[UserCard]  # en fazla 5 aktif üye (kendin hariç, yalnız kalınca kendin)
+    last_message: MessageOut | None = None  # davetliye gösterilmez
+    unread: int = 0
+
+
+class GroupCreatedOut(GroupOut):
+    skipped: list[InviteSkip] = Field(default_factory=list)
+
+
+class GroupInvitesOut(BaseModel):
+    invited: list[UserCard]
+    skipped: list[InviteSkip]
+
+
+class GroupMemberOut(BaseModel):
+    user: UserCard
+    role: str  # admin | member
+    status: str  # active | invited
+    invited_by: uuid.UUID | None
+    created_at: datetime  # davet zamanı
+    joined_at: datetime | None
+    last_read_at: datetime | None  # okundu bilgisi (aktif üyeler)
 
 
 class MapPhotographer(BaseModel):

@@ -25,7 +25,7 @@ async def test_message_request_flow_limits_and_accept(client, fake_storage):
     assert (await client.get("/conversations", headers=b)).json() == []  # istek gelen kutusunda değil
     req = (await client.get("/conversations?folder=requests", headers=b)).json()
     assert req[0]["is_request_to_me"] and req[0]["unread"] == 1 and req[0]["last_message"]["body"].startswith("Merhaba")
-    assert (await client.get("/messages/unread-count", headers=b)).json() == {"inbox": 0, "requests": 1}
+    assert (await client.get("/messages/unread-count", headers=b)).json() == {"inbox": 0, "requests": 1, "groups": 0, "group_invites": 0}
 
     # Kabul edilene kadar en fazla 3 mesaj
     for text in ("Bir de", "Teşekkürler"):
@@ -70,7 +70,7 @@ async def test_private_profile_decline_and_block(client):
     assert (await client.get(f"/conversations/{cid}", headers=b)).status_code == 404
     # Gönderen fark etmez; yazmaya devam edebilir ama alıcıya ulaşmaz ve sınır geçerlidir
     assert (await client.post(f"/conversations/{cid}/messages", headers=a, json={"body": "orada mısın"})).status_code == 201
-    assert (await client.get("/messages/unread-count", headers=b)).json() == {"inbox": 0, "requests": 0}
+    assert (await client.get("/messages/unread-count", headers=b)).json() == {"inbox": 0, "requests": 0, "groups": 0, "group_invites": 0}
     await client.post(f"/conversations/{cid}/messages", headers=a, json={"body": "3"})
     assert (await client.post(f"/conversations/{cid}/messages", headers=a, json={"body": "4"})).status_code == 429
 

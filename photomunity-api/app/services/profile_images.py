@@ -41,8 +41,9 @@ def process_profile_image(data: bytes, kind: str, s: Settings) -> bytes:
 NEWS_LONG_EDGE = 2048
 
 
-def process_news_image(data: bytes) -> tuple[bytes, int, int]:
-    """Haber fotoğrafı: kırpılmaz, uzun kenar en fazla 2048 px, WebP, EXIF'siz. (webp, genişlik, yükseklik) döner."""
+def process_news_image(data: bytes, long_edge: int = NEWS_LONG_EDGE, min_edge: int = 400) -> tuple[bytes, int, int]:
+    """Haber fotoğrafı: kırpılmaz, uzun kenar en fazla 2048 px, WebP, EXIF'siz. (webp, genişlik, yükseklik) döner.
+    Grup fotoğrafı da aynı yoldan (daha küçük uzun kenarla) geçer."""
     try:
         img = Image.open(io.BytesIO(data))
         img.load()
@@ -51,9 +52,9 @@ def process_news_image(data: bytes) -> tuple[bytes, int, int]:
     if (img.format or "").upper() not in ALLOWED_FORMATS:
         raise ProfileImageError("unsupported_format")
     img = ImageOps.exif_transpose(img).convert("RGB")
-    if max(img.size) < 400:
+    if max(img.size) < min_edge:
         raise ProfileImageError("image_too_small")
-    img.thumbnail((NEWS_LONG_EDGE, NEWS_LONG_EDGE), Image.Resampling.LANCZOS)
+    img.thumbnail((long_edge, long_edge), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
     img.save(buf, "WEBP", quality=85, method=4)
     return buf.getvalue(), img.width, img.height

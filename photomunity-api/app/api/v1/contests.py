@@ -11,7 +11,7 @@ from app.api.deps import get_current_user, get_optional_user
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.errors import AppError, request_locale
-from app.core.security import hash_token, new_opaque_token, utcnow
+from app.core.security import as_aware, hash_token, new_opaque_token, utcnow
 from app.models import (
     Community, CommunityPost, Contest, ContestEntry, ContestJudge, ContestPrize, JuryScore, Photo, PhotoStatus,
     PublicVote, PublicVoter, User, VoteCode,
@@ -22,11 +22,11 @@ from app.schemas import (
 )
 from app.services import storage
 from app.services.contests import (
-    community_role, compute_results, contest_status, entry_counts, finalize_if_due, is_admin_role, notify_members,
-    validate_dates,
+    DATE_FIELDS, LOCKED_AFTER_PUBLISH, community_role, compute_results, contest_status, contest_update_recipients, entry_counts,
+    finalize_if_due, is_admin_role, notify_members, published_update_error, validate_dates,
 )
 from app.services.email import send_template
-from app.services.notifications import deliver, notify
+from app.services.notifications import deliver, email_enabled, notify
 from app.services.ratelimit import client_ip, rate_limit
 from app.services.voting import (
     hash_code, hash_ip, is_disposable, new_code, normalize_email, read_voter_token, verify_turnstile, voter_token,
@@ -75,7 +75,7 @@ def entry_out(e: ContestEntry, reveal: bool, **extra) -> EntryOut:
     exif = e.photo.exif
     return EntryOut(id=e.id, photo_id=e.photo_id, title=e.photo.title, images=_images(e.photo),
                     user=UserCard.model_validate(e.user) if reveal else None, disqualified=e.disqualified,
-                    exif=ExifOut.model_validate(exif) if exif else None, **extra)
+                    exif=ExifOut.model_validate(exif) if exif else None, created_at=e.created_at, **extra)
 
 
 async def _numbers(db: AsyncSession, contest_id: uuid.UUID) -> dict[uuid.UUID, int]:
@@ -163,23 +163,70 @@ async def create_contest(slug: str, body: ContestIn, user: User = Depends(get_cu
 
 
 @router.patch("/contests/{contest_id}", response_model=ContestOut)
-async def update_contest(contest_id: uuid.UUID, body: ContestUpdate, user: User = Depends(get_current_user),
-                         db: AsyncSession = Depends(get_db)):
+async def update_contest(contest_id: uuid.UUID, body: ContestUpdate, background: BackgroundTasks,
+                         user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Taslakta her alan değişir. Yayından sonra (yarışma bitene kadar) başlık, açıklama, kurallar, ödüller ve henüz
+    geçmemiş tarihler değişebilir; judging_mode, anonymous ve min_votes kilitlidir. Anlamlı bir değişiklik olursa
+    katılımcılara, jüriye ve topluluk üyelerine bildirim; katılımcı ve jüriye ayrıca bilgilendirme e-postası gider."""
     c = await _contest(db, contest_id)
     await _require_admin(db, c, user)
     data = body.model_dump(exclude_unset=True, exclude={"prizes"})
-    if c.published_at is not None and set(data) - {"title", "description", "rules"}:
-        # Yayından sonra tarih, değerlendirme yöntemi gibi kurallar değişmez: katılımcıların güveni için
-        raise AppError(409, "contest_locked")
+    published = c.published_at is not None
+    if published:
+        err = published_update_error(c, data)
+        if err:
+            raise AppError(*err)
+        data = {k: v for k, v in data.items() if k not in LOCKED_AFTER_PUBLISH}
+
+    changes: list[dict] = []
     for k, v in data.items():
+        if k in ("title", "description", "judging_mode", "anonymous", "min_votes", *DATE_FIELDS) and v is None:
+            continue  # zorunlu alanlar null ile silinemez
+        old = getattr(c, k)
+        same = (as_aware(old) == as_aware(v)) if k in DATE_FIELDS and v is not None and old is not None else old == v
+        if same:
+            continue
+        if k in DATE_FIELDS:
+            changes.append({"field": k, "old": as_aware(old).isoformat(), "new": as_aware(v).isoformat()})
+        elif k == "title":
+            changes.append({"field": k, "old": old, "new": v})
+        elif k in ("description", "rules"):
+            changes.append({"field": k})
         setattr(c, k, v)
     if not validate_dates(c.submission_deadline, c.voting_end, c.results_at, require_future=False):
         raise AppError(422, "invalid_dates")
     if body.prizes is not None:
-        if contest_status(c) in ("closed", "finished"):
-            raise AppError(409, "contest_locked")
-        await _replace_prizes(db, c.id, body.prizes)
+        current = [(p.rank, p.title) for p in await db.scalars(
+            select(ContestPrize).where(ContestPrize.contest_id == c.id).order_by(ContestPrize.rank))]
+        wanted, seen = [], set()
+        for p in body.prizes:
+            if p.rank not in seen:
+                seen.add(p.rank)
+                wanted.append((p.rank, p.title.strip()))
+        if sorted(wanted) != current:
+            await _replace_prizes(db, c.id, body.prizes)
+            changes.append({"field": "prizes"})
+
+    created = []
+    direct: set[uuid.UUID] = set()
+    if published and changes:
+        direct, members_only = await contest_update_recipients(db, c)
+        payload = {"contest_id": str(c.id), "contest": c.title, "community": c.community.name,
+                   "changed": [ch["field"] for ch in changes]}
+        for uid in sorted(direct | members_only, key=str):
+            n = await notify(db, user_id=uid, type="contest_updated", actor_id=user.id, data=payload)
+            if n:
+                created.append(n)
     await db.commit()
+    if created:
+        background.add_task(deliver, [n.id for n in created])
+    direct.discard(user.id)
+    if direct:
+        link = f"{get_settings().frontend_url}/contests/{c.id}"
+        for u in await db.scalars(select(User).where(User.id.in_(list(direct)), User.is_active.is_(True))):
+            if email_enabled(u, "contest_updated"):
+                background.add_task(send_template, u.email, "contest_updated", u.locale or "tr", link,
+                                    params={"contest": c.title, "changes": changes})
     return await contest_out(db, await _contest(db, c.id), user)
 
 
@@ -427,10 +474,12 @@ async def list_entries(contest_id: uuid.UUID, request: Request, background: Back
     if status == "finished":
         await _finalize(db, c, background)
         rows = {r["entry_id"]: r for r in c.results}
-        entries = list(await db.scalars(_entries_query(c.id)))
+        admin_list = admin and view == "admin"  # yönetici listesi geçersiz sayılanları da (nedeniyle) içerir
+        entries = list(await db.scalars(_entries_query(c.id, include_disqualified=admin_list)))
         ordered = sorted(entries, key=lambda e: (rows.get(str(e.id), {}).get("rank") or 10**6, e.created_at))
         return [entry_out(e, reveal=True, number=nums.get(e.id), rank=rows.get(str(e.id), {}).get("rank"), score=rows.get(str(e.id), {}).get("score"),
-                          prize=rows.get(str(e.id), {}).get("prize"), mine=viewer is not None and e.user_id == viewer.id)
+                          prize=rows.get(str(e.id), {}).get("prize"), mine=viewer is not None and e.user_id == viewer.id,
+                          **({"disqualify_reason": e.disqualify_reason} if admin_list else {}))
                 for e in ordered]
 
     # Yönetim listesi açıkça istenir (?view=admin); yönetici oylama sayfasında herkes gibi seçmen görünümünü alır

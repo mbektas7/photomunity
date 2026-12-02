@@ -35,8 +35,8 @@ def clock(monkeypatch):
 def outbox(monkeypatch):
     sent = []
 
-    async def capture(to, template, locale, link=None, code=None):
-        sent.append({"to": to, "template": template, "link": link, "code": code})
+    async def capture(to, template, locale, link=None, code=None, params=None):
+        sent.append({"to": to, "template": template, "link": link, "code": code, "params": params})
 
     monkeypatch.setattr(contests_api, "send_template", capture)
     monkeypatch.setattr(communities_api, "send_template", capture)
@@ -204,7 +204,8 @@ async def test_jury_contest_weighted_scoring_and_tiebreak(client, fake_storage, 
     published = (await client.post(f"/contests/{cid}/publish", headers=owner)).json()
     assert published["status"] == "open"
     assert (await notifications(client, fan))["items"][0]["type"] == "contest_new"
-    locked = await client.patch(f"/contests/{cid}", headers=owner, json={"voting_end": (VOTING_END + timedelta(days=1)).isoformat()})
+    # Yayından sonra değerlendirme yöntemi kilitli (tarihler tests/test_contest_edit.py'de)
+    locked = await client.patch(f"/contests/{cid}", headers=owner, json={"judging_mode": "public"})
     assert locked.json()["error"]["code"] == "contest_locked"
     assert (await client.patch(f"/contests/{cid}", headers=owner, json={"rules": "Güncel kurallar"})).status_code == 200
 

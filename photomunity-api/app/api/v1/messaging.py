@@ -19,7 +19,7 @@ from app.models import Block, Conversation, ConversationRead, Message, MessageRe
 from app.schemas import (
     ConversationOut, GifOut, ImageVariant, LocationIn, MessageIn, MessageOut, MessagePage, MessageQuote, MessagesDeleteIn,
     MessagesDeletedOut, ReactionIn,
-    ReactionOut, StartConversationIn, UserCard,
+    ReactionOut, StartConversationIn, SystemEventOut, UserCard,
 )
 from app.services import giphy, storage
 from app.services.profanity import contains_profanity
@@ -55,6 +55,8 @@ async def _conversation(db: AsyncSession, cid: uuid.UUID, user: User) -> Convers
 def _kind(m: Message) -> str:
     if m.deleted_at is not None:
         return "deleted"
+    if m.system:
+        return "system"
     if m.image:
         return "image"
     if m.gif:
@@ -75,6 +77,19 @@ async def _message_outs(db: AsyncSession, messages: list[Message], viewer: User)
     cards = {c.id: c for c in await _cards(db, photos, viewer)} if photos else {}
     reply_ids = {m.reply_to_id for m in messages if m.reply_to_id}
     replies = {r.id: r for r in await db.scalars(select(Message).where(Message.id.in_(reply_ids)))} if reply_ids else {}
+    # Grup mesajlarında gönderen ve sistem olayındaki kişiler kart olarak döner
+    user_ids: set[uuid.UUID] = set()
+    for m in messages:
+        if m.group_id:
+            user_ids.add(m.sender_id)
+            for k in ("actor_id", "target_id"):
+                if (m.system or {}).get(k):
+                    user_ids.add(uuid.UUID(m.system[k]))
+    users = {u.id: UserCard.model_validate(u) for u in await db.scalars(select(User).where(User.id.in_(user_ids)))} if user_ids else {}
+
+    def card(v: str | None) -> UserCard | None:
+        return users.get(uuid.UUID(v)) if v else None
+
     mids = [m.id for m in messages]
     reactions: dict[uuid.UUID, list[ReactionOut]] = {}
     if mids:
@@ -85,7 +100,11 @@ async def _message_outs(db: AsyncSession, messages: list[Message], viewer: User)
     for m in messages:
         q = replies.get(m.reply_to_id) if m.reply_to_id else None
         out.append(MessageOut(
-            id=m.id, conversation_id=m.conversation_id, sender_id=m.sender_id, body=m.body, created_at=m.created_at,
+            id=m.id, conversation_id=m.conversation_id, group_id=m.group_id, kind=_kind(m), sender_id=m.sender_id,
+            sender=users.get(m.sender_id) if m.group_id else None,
+            system=SystemEventOut(code=m.system["code"], actor=card(m.system.get("actor_id")), target=card(m.system.get("target_id")),
+                                  name=m.system.get("name")) if m.system else None,
+            body=m.body, created_at=m.created_at,
             photo=cards.get(m.photo_id) if m.photo_id else None,
             location=LocationIn(latitude=m.latitude, longitude=m.longitude, name=m.location_name) if m.latitude is not None else None,
             reply_to=MessageQuote(id=q.id, sender_id=q.sender_id, kind=_kind(q),
@@ -156,22 +175,59 @@ async def unread_count(user: User = Depends(get_current_user), db: AsyncSession 
             requests += 1 if n else 0
         else:
             inbox += n
-    return {"inbox": inbox, "requests": requests}
+    from app.api.v1.groups import group_unread_counts
+
+    groups, group_invites = await group_unread_counts(db, user.id)
+    # groups: aktif gruplardaki okunmamış mesaj toplamı; group_invites: bekleyen grup davetleri
+    return {"inbox": inbox, "requests": requests, "groups": groups, "group_invites": group_invites}
 
 
-async def _send(db: AsyncSession, background: BackgroundTasks, c: Conversation, sender: User, body: MessageIn) -> MessageOut:
+async def validate_content(db: AsyncSession, body: MessageIn) -> str:
+    """Birebir ve grup mesajlarında ortak içerik denetimi: boş mesaj, küfür, paylaşılabilir fotoğraf. Metni döner."""
     text = (body.body or "").strip()
     if not text and not body.photo_id and not body.location and not body.image_key and not body.gif:
         raise AppError(422, "empty_message")
     if contains_profanity(text):
         raise AppError(422, "message_profanity")
-    other_id = c.other(sender.id)
-    if await _blocked(db, sender.id, other_id):
-        raise AppError(403, "cannot_message")
     if body.photo_id:
         photo = await db.get(Photo, body.photo_id)
         if not photo or photo.status != PhotoStatus.published or photo.hidden:
             raise AppError(422, "photo_not_eligible")
+    return text
+
+
+async def build_message(db: AsyncSession, background: BackgroundTasks, sender: User, body: MessageIn, text: str, *,
+                        conversation_id: uuid.UUID | None = None, group_id: uuid.UUID | None = None,
+                        visible_from: datetime | None = None) -> Message:
+    """Yanıt hedefi, GIF ve görseli hazırlayıp mesajı oturuma ekler (commit çağırana aittir)."""
+    if body.reply_to_id:
+        target = await db.get(Message, body.reply_to_id)
+        if (not target or target.deleted_at is not None or target.system
+                or target.conversation_id != conversation_id or target.group_id != group_id
+                or (visible_from is not None and as_aware(target.created_at) < as_aware(visible_from))):
+            raise AppError(404, "not_found")
+    gif = await giphy.fetch(body.gif.id, body.gif.kind) if body.gif else None
+    prefix = f"photos/messages/{conversation_id}" if conversation_id else f"photos/groups/{group_id}/messages"
+    image = await message_image(prefix, sender, body.image_key, background) if body.image_key else None
+    msg = Message(conversation_id=conversation_id, group_id=group_id, sender_id=sender.id, body=text or None,
+                  photo_id=body.photo_id,
+                  latitude=body.location.latitude if body.location else None,
+                  longitude=body.location.longitude if body.location else None,
+                  location_name=body.location.name if body.location else None,
+                  reply_to_id=body.reply_to_id, image=image, gif=gif)
+    db.add(msg)
+    return msg
+
+
+def preview_text(text: str, msg: Message) -> str:
+    return text[:80] if text else ("📷" if msg.photo_id or msg.image else "GIF" if msg.gif else "📍")
+
+
+async def _send(db: AsyncSession, background: BackgroundTasks, c: Conversation, sender: User, body: MessageIn) -> MessageOut:
+    text = await validate_content(db, body)
+    other_id = c.other(sender.id)
+    if await _blocked(db, sender.id, other_id):
+        raise AppError(403, "cannot_message")
 
     notify_type = "new_message"
     if c.status == "declined" and sender.id == c.requested_by:
@@ -188,19 +244,7 @@ async def _send(db: AsyncSession, background: BackgroundTasks, c: Conversation, 
             c.status = "accepted"  # alıcının yanıtı isteği kabul etmek demektir
     deliver = c.status != "declined"  # reddedilmiş istekte mesaj saklanır ama alıcıya ulaşmaz
 
-    if body.reply_to_id:
-        target = await db.get(Message, body.reply_to_id)
-        if not target or target.conversation_id != c.id or target.deleted_at is not None:
-            raise AppError(404, "not_found")
-    gif = await giphy.fetch(body.gif.id, body.gif.kind) if body.gif else None
-    image = await _message_image(c, sender, body.image_key, background) if body.image_key else None
-
-    msg = Message(conversation_id=c.id, sender_id=sender.id, body=text or None, photo_id=body.photo_id,
-                  latitude=body.location.latitude if body.location else None,
-                  longitude=body.location.longitude if body.location else None,
-                  location_name=body.location.name if body.location else None,
-                  reply_to_id=body.reply_to_id, image=image, gif=gif)
-    db.add(msg)
+    msg = await build_message(db, background, sender, body, text, conversation_id=c.id)
     c.last_message_at = utcnow()
     await _mark_read(db, c.id, sender.id)
     await db.commit()
@@ -211,7 +255,7 @@ async def _send(db: AsyncSession, background: BackgroundTasks, c: Conversation, 
     background.add_task(hub.publish, recipients, {"type": "message", "conversation_id": str(c.id), "status": c.status,
                                                   "message": out.model_dump(mode="json")})
     if deliver and notify_type:
-        preview = text[:80] if text else ("📷" if body.photo_id or image else "GIF" if gif else "📍")
+        preview = preview_text(text, msg)
         if notify_type == "message_request":
             # İstek bildirim listesine de yazılır (push kapalı/çalışmıyorsa da görülsün); push deliver() ile gider
             n = await notify(db, user_id=other_id, type="message_request", actor_id=sender.id,
@@ -225,7 +269,7 @@ async def _send(db: AsyncSession, background: BackgroundTasks, c: Conversation, 
     return out
 
 
-async def _message_image(c: Conversation, sender: User, key: str, background: BackgroundTasks) -> dict:
+async def message_image(prefix: str, sender: User, key: str, background: BackgroundTasks) -> dict:
     """Galeriden/kameradan yüklenen görsel: kırpılmaz, uzun kenar en fazla 2048 px, WebP, EXIF'siz, denetimden geçer.
     Yalnız bu sohbette gösterilir; adresi tahmin edilemez."""
     if not key.startswith(f"uploads/{sender.id}/") or ".." in key:
@@ -241,7 +285,7 @@ async def _message_image(c: Conversation, sender: User, key: str, background: Ba
         raise AppError(422, e.code)
     if not (await run_in_threadpool(moderate, webp)).safe:
         raise AppError(422, "inappropriate_content")
-    new_key = f"photos/messages/{c.id}/{uuid.uuid4().hex}.webp"
+    new_key = f"{prefix}/{uuid.uuid4().hex}.webp"
     await run_in_threadpool(storage.put_object, new_key, webp, "image/webp")
     return {"key": new_key, "width": w, "height": h}
 
@@ -341,9 +385,49 @@ async def mark_read(cid: uuid.UUID, background: BackgroundTasks, user: User = De
 
 
 # ---------- Tepkiler ----------
+async def reactions_of(db: AsyncSession, message_id: uuid.UUID) -> list[ReactionOut]:
+    rows = await db.scalars(select(MessageReaction).where(MessageReaction.message_id == message_id).order_by(MessageReaction.created_at))
+    return [ReactionOut(user_id=r.user_id, emoji=r.emoji) for r in rows]
+
+
+async def set_reaction(db: AsyncSession, m: Message, user_id: uuid.UUID, emoji: str | None) -> None:
+    """emoji None ise tepkiyi kaldırır. Commit eder."""
+    if emoji is None:
+        await db.execute(delete(MessageReaction).where(MessageReaction.message_id == m.id, MessageReaction.user_id == user_id))
+    else:
+        row = await db.get(MessageReaction, (m.id, user_id))
+        if row:
+            row.emoji = emoji
+        else:
+            db.add(MessageReaction(message_id=m.id, user_id=user_id, emoji=emoji))
+    await db.commit()
+
+
+async def soft_delete(db: AsyncSession, rows: list[Message]) -> list[str]:
+    """Herkesten silme: deleted_at işaretlenir, içerik temizlenir (şikâyet edilmişse denetim için korunur), tepkiler
+    silinir. Commit eder; silinecek depolama anahtarlarını döner."""
+    rows = [m for m in rows if m.deleted_at is None]
+    if not rows:
+        return []
+    reported = set(await db.scalars(select(Report.target_id).where(
+        Report.target_type == "message", Report.target_id.in_([m.id for m in rows]))))
+    keys = []
+    now = utcnow()
+    for m in rows:
+        m.deleted_at = now
+        if m.id in reported:
+            continue  # şikâyet incelemesi için içerik korunur (kimseye gösterilmez)
+        if m.image:
+            keys.append(m.image["key"])
+        m.body, m.image, m.gif, m.photo_id = None, None, None, None
+        m.latitude = m.longitude = m.location_name = None
+    await db.execute(delete(MessageReaction).where(MessageReaction.message_id.in_([m.id for m in rows])))
+    await db.commit()
+    return keys
+
+
 async def _publish_reactions(db: AsyncSession, background: BackgroundTasks, c: Conversation, m: Message) -> list[ReactionOut]:
-    rows = await db.scalars(select(MessageReaction).where(MessageReaction.message_id == m.id).order_by(MessageReaction.created_at))
-    reactions = [ReactionOut(user_id=r.user_id, emoji=r.emoji) for r in rows]
+    reactions = await reactions_of(db, m.id)
     background.add_task(hub.publish, [c.user_low_id, c.user_high_id], {
         "type": "reaction", "conversation_id": str(c.id), "message_id": str(m.id),
         "reactions": [r.model_dump(mode="json") for r in reactions]})
@@ -372,24 +456,9 @@ async def delete_messages(cid: uuid.UUID, body: MessagesDeleteIn, background: Ba
         raise AppError(404, "not_found")
     if any(m.sender_id != user.id for m in rows):
         raise AppError(403, "cannot_delete_message")
-    rows = [m for m in rows if m.deleted_at is None]
-    if rows:
-        reported = set(await db.scalars(select(Report.target_id).where(
-            Report.target_type == "message", Report.target_id.in_([m.id for m in rows]))))
-        keys = []
-        now = utcnow()
-        for m in rows:
-            m.deleted_at = now
-            if m.id in reported:
-                continue  # şikâyet incelemesi için içerik korunur (kimseye gösterilmez)
-            if m.image:
-                keys.append(m.image["key"])
-            m.body, m.image, m.gif, m.photo_id = None, None, None, None
-            m.latitude = m.longitude = m.location_name = None
-        await db.execute(delete(MessageReaction).where(MessageReaction.message_id.in_([m.id for m in rows])))
-        await db.commit()
-        if keys:
-            background.add_task(storage.delete_objects, keys)
+    keys = await soft_delete(db, rows)
+    if keys:
+        background.add_task(storage.delete_objects, keys)
     deleted = [str(i) for i in ids]
     background.add_task(hub.publish, [c.user_low_id, c.user_high_id],
                         {"type": "messages_deleted", "conversation_id": str(c.id), "ids": deleted})
@@ -402,12 +471,7 @@ async def react(cid: uuid.UUID, mid: uuid.UUID, body: ReactionIn, background: Ba
                 user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Mesaja tepki ekler ya da değiştirir (kişi başına bir tepki)."""
     c, m = await _message(db, cid, mid, user)
-    row = await db.get(MessageReaction, (m.id, user.id))
-    if row:
-        row.emoji = body.emoji
-    else:
-        db.add(MessageReaction(message_id=m.id, user_id=user.id, emoji=body.emoji))
-    await db.commit()
+    await set_reaction(db, m, user.id, body.emoji)
     return await _publish_reactions(db, background, c, m)
 
 
@@ -415,8 +479,7 @@ async def react(cid: uuid.UUID, mid: uuid.UUID, body: ReactionIn, background: Ba
 async def unreact(cid: uuid.UUID, mid: uuid.UUID, background: BackgroundTasks,
                   user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     c, m = await _message(db, cid, mid, user)
-    await db.execute(delete(MessageReaction).where(MessageReaction.message_id == m.id, MessageReaction.user_id == user.id))
-    await db.commit()
+    await set_reaction(db, m, user.id, None)
     return await _publish_reactions(db, background, c, m)
 
 

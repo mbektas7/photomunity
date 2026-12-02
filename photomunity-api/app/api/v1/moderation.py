@@ -29,10 +29,19 @@ async def create_report(body: ReportIn, user: User = Depends(get_current_user), 
     target = await db.get(model, body.target_id)
     if not target:
         raise AppError(404, "not_found")
-    if body.target_type == "message":  # yalnız sohbetin tarafları ve karşı tarafın mesajı
-        conv = await db.get(Conversation, target.conversation_id)
-        if user.id not in (conv.user_low_id, conv.user_high_id) or target.sender_id == user.id:
-            raise AppError(404, "not_found")
+    if body.target_type == "message":  # yalnız sohbetin tarafları / grubun aktif üyeleri ve başkasının mesajı
+        if target.group_id is not None:
+            from app.core.security import as_aware
+            from app.models import ChatGroupMember
+
+            member = await db.get(ChatGroupMember, (target.group_id, user.id))
+            if (not member or member.status != "active" or target.sender_id == user.id or target.system
+                    or not member.joined_at or as_aware(target.created_at) < as_aware(member.joined_at)):
+                raise AppError(404, "not_found")
+        else:
+            conv = await db.get(Conversation, target.conversation_id)
+            if user.id not in (conv.user_low_id, conv.user_high_id) or target.sender_id == user.id:
+                raise AppError(404, "not_found")
     if await db.scalar(select(Report.id).where(Report.reporter_id == user.id, Report.target_type == body.target_type,
                                                Report.target_id == body.target_id)):
         raise AppError(409, "already_reported")

@@ -38,6 +38,14 @@ PUSH_DEFAULTS: dict[str, bool] = {
     "plan_reminder": True,
     "plan_weather": True,
     "plan_join": True,
+    "contest_updated": True,
+    "group_invite": True,
+    "new_group_message": True,
+}
+
+# E-posta tercihleri (yalnız bilgilendirme e-postaları; hesap güvenliği e-postaları kapatılamaz)
+EMAIL_DEFAULTS: dict[str, bool] = {
+    "contest_updated": True,
 }
 
 TEXT: dict[str, dict[str, str]] = {
@@ -67,6 +75,9 @@ TEXT: dict[str, dict[str, str]] = {
     "plan_reminder": {"tr": "Hatırlatma: {plan} çekimine {hours} saat kaldı.", "en": "Reminder: {hours} hours until your {plan} shoot."},
     "plan_weather": {"tr": "Hava bozuluyor: {plan} için bulut oranı %{cloud} bekleniyor.", "en": "Weather alert: {cloud}% cloud cover expected for {plan}."},
     "plan_join": {"tr": "{actor} {plan} çekimine katılıyor.", "en": "{actor} is joining your {plan} shoot."},
+    "contest_updated": {"tr": "{contest} yarışmasında değişiklik yapıldı. Ayrıntılar için dokun.", "en": "{contest} was updated. Tap to see what changed."},
+    "group_invite": {"tr": "{actor} seni {group} grubuna davet etti.", "en": "{actor} invited you to the group {group}."},
+    "new_group_message": {"tr": "{group} · {actor}: {preview}", "en": "{group} · {actor}: {preview}"},
 }
 
 
@@ -86,6 +97,11 @@ def render(n: Notification, locale: str) -> str:
         return template.format(**params)
     except KeyError:
         return template
+
+
+def email_enabled(user: User, type_: str) -> bool:
+    prefs = (user.notification_prefs or {}).get("email", {})
+    return bool(prefs.get(type_, EMAIL_DEFAULTS.get(type_, True)))
 
 
 def push_enabled(user: User, type_: str) -> bool:
@@ -139,7 +155,7 @@ async def deliver(notification_ids: list[uuid.UUID]) -> None:
             if n.actor:
                 data["username"] = n.actor.username
             for k in ("community_slug", "contest_id", "comment_id", "conversation_id", "theme_id", "critique_id",
-                      "event_id", "plan_id"):
+                      "event_id", "plan_id", "group_id"):
                 if k in (n.data or {}):
                     data[k] = str(n.data[k])
             if fcm is None:

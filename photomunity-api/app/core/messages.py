@@ -33,7 +33,8 @@ MESSAGES: dict[str, dict[str, str]] = {
     "owner_cannot_leave": {"tr": "Topluluğun sahibi topluluktan ayrılamaz.", "en": "The owner can't leave the community."},
     "not_member": {"tr": "Bu işlem için topluluğa üye olmalısın.", "en": "You need to join the community first."},
     "invite_email_mismatch": {"tr": "Bu davet başka bir e-posta adresine gönderildi. O adresle giriş yap.", "en": "This invitation was sent to a different email. Sign in with that address."},
-    "contest_locked": {"tr": "Yarışma yayınlandıktan sonra bu alan değiştirilemez.", "en": "This can't be changed after the contest is published."},
+    "contest_locked": {"tr": "Yarışma yayınlandıktan sonra bu alan değiştirilemez (değerlendirme yöntemi ve anonimlik sabittir; bitmiş yarışma düzenlenemez).", "en": "This can't be changed after the contest is published (judging mode and anonymity are fixed; finished contests can't be edited)."},
+    "contest_phase_passed": {"tr": "Bu aşama geçtiği için tarihi artık değiştirilemez.", "en": "This phase has already passed, so its date can't be changed."},
     "invalid_dates": {"tr": "Tarihler sırayla olmalı: son gönderim < oylama bitişi ≤ sonuç ilanı, ve son gönderim ileri bir tarih.", "en": "Dates must be in order: submission deadline < voting end ≤ results, and the deadline must be in the future."},
     "judges_required": {"tr": "Jüri değerlendirmesi için en az bir jüri üyesi ekle.", "en": "Add at least one judge for jury judging."},
     "contest_not_open": {"tr": "Bu yarışma şu anda katılıma açık değil.", "en": "This contest isn't open for entries right now."},
@@ -83,6 +84,13 @@ MESSAGES: dict[str, dict[str, str]] = {
     "cannot_join_own": {"tr": "Kendi planına katılamazsın.", "en": "You can't join your own plan."},
     "plan_not_shared": {"tr": "Bu plan katılıma açık değil.", "en": "This plan isn't open for others to join."},
     "plan_past": {"tr": "Bu planın zamanı geçti.", "en": "This plan has already taken place."},
+    # Grup sohbetleri
+    "group_full": {"tr": "Bir grupta en fazla 50 kişi (davetliler dahil) olabilir.", "en": "A group can have at most 50 people, including pending invites."},
+    "group_name_profanity": {"tr": "Grup adında küfür ya da hakaret var.", "en": "The group name contains profanity or insults."},
+    "invalid_group_name": {"tr": "Grup adı 1–60 karakter olmalı.", "en": "The group name must be 1–60 characters."},
+    "not_group_admin": {"tr": "Bu işlemi yalnızca grup yöneticileri yapabilir.", "en": "Only group admins can do this."},
+    "last_admin": {"tr": "Grubun son yöneticisi yetkisini bırakamaz; önce başka birini yönetici yap.", "en": "The last admin can't step down; make someone else an admin first."},
+    "no_invite": {"tr": "Bu gruba bekleyen bir davetin yok.", "en": "You don't have a pending invite to this group."},
     "gear_required": {"tr": "Bir kamera ya da lens seç.", "en": "Pick a camera or a lens."},
 }
 
