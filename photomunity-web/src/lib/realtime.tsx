@@ -5,11 +5,16 @@ import { useEffect } from "react";
 import { api } from "./api";
 import { appendMessage, forgetGroup, isSystem, removeMessages, setMessageReactions } from "./chat-cache";
 import { useMe } from "./hooks";
-import type { ChatMessage, Group, Reaction } from "./types";
+import type { CallOut, ChatMessage, Group, Reaction } from "./types";
 
 /** Gruptan çıkarıldığımda ya da grup silindiğinde yayınlanan pencere olayı; mesajlar düzeni açık grubu kapatır ve uyarı gösterir. */
 export const GROUP_GONE_EVENT = "photomunity:group-gone";
 export type GroupGoneDetail = { groupId: string; reason: "removed" | "deleted" | "invite_cancelled" };
+
+/** Arama durumu değiştiğinde ({type: "call"}) yayınlanan pencere olayı; arama katmanı (CallLayer) dinler. */
+export const CALL_EVENT = "photomunity:call";
+/** WebSocket yeniden bağlandığında yayınlanır; arama katmanı kaçırdığı durumu sunucudan tazeler. */
+export const REALTIME_RECONNECTED_EVENT = "photomunity:realtime-reconnected";
 
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/api/v1/ws";
 
@@ -47,6 +52,7 @@ export function RealtimeBridge() {
           qc.invalidateQueries({ queryKey: ["groups"] });
           qc.invalidateQueries({ queryKey: ["group"] });
           qc.invalidateQueries({ queryKey: ["group-members"] });
+          window.dispatchEvent(new Event(REALTIME_RECONNECTED_EVENT));
         }
         attempt = 0;
         ping = setInterval(() => ws?.readyState === WebSocket.OPEN && ws.send("ping"), 25_000);
@@ -69,6 +75,8 @@ export function RealtimeBridge() {
           qc.invalidateQueries({ queryKey: ["messages-unread"] });
         } else if (e.type === "read") {
           qc.invalidateQueries({ queryKey: ["conversation", e.conversation_id] });
+        } else if (e.type === "call" && e.call) {
+          window.dispatchEvent(new CustomEvent<CallOut>(CALL_EVENT, { detail: e.call as CallOut }));
         } else if (typeof e.type === "string" && e.type.startsWith("group_")) {
           onGroupEvent(e);
         }

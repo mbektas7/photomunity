@@ -6,6 +6,7 @@ import { LocateFixed, Plus, Trash2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
+import { CallSettingsForm } from "@/components/calls";
 import { NotificationSettingsForm, ProfileImages } from "@/components/ProfileImages";
 import { Button, Notice, TextArea, TextField, Toggle } from "@/components/ui";
 import { usePathname, useRouter } from "@/i18n/navigation";
@@ -51,6 +52,7 @@ function Settings() {
       <Section title={t("notifications")} lead={t("notifications_lead")}>
         <NotificationSettingsForm />
       </Section>
+      <CallsSection me={me} />
       <AccountSection />
     </div>
   );
@@ -80,6 +82,16 @@ function RightsSection({ me }: { me: Me }) {
         {saved && <Notice tone="success">{t("saved")}</Notice>}
         <Button type="button" className="self-start" busy={save.isPending} onClick={() => save.mutate()}>{t("save")}</Button>
       </div>
+    </Section>
+  );
+}
+
+/** Sesli/görüntülü arama gizliliği: beni kimler arayabilir */
+function CallsSection({ me }: { me: Me }) {
+  const t = useTranslations("calls");
+  return (
+    <Section title={t("settings_title")} lead={t("settings_lead")}>
+      <CallSettingsForm me={me} />
     </Section>
   );
 }

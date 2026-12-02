@@ -26,6 +26,8 @@ function target(n: AppNotification) {
   if (n.type === "message_request" && n.data.conversation_id) return `/messages/${n.data.conversation_id}?folder=requests`;
   // Grup daveti: bekleyen davetlerin listelendiği "Gruplar" sekmesi (kabul edilince grup açılır)
   if (n.type === "group_invite") return "/messages?folder=groups";
+  // Cevapsız arama: aramanın yapıldığı sohbet (oradan geri aranabilir)
+  if (n.type === "call_missed" && n.data.conversation_id) return `/messages/${n.data.conversation_id}`;
   if (n.type === "new_group_message" && n.data.group_id) return `/messages/groups/${n.data.group_id}`;
   // Yönetim duyurusu kendi uygulama içi yolunu taşır
   if (typeof n.data.link === "string" && n.data.link.startsWith("/")) return n.data.link;

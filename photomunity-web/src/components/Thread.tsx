@@ -7,11 +7,13 @@ import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useRouter } from "@/i18n/navigation";
 import { ApiError, api, uploadToStorage } from "@/lib/api";
+import { emoticonOnSend, emoticonOnType } from "@/lib/emoticons";
 import {
   type PendingMessage, appendMessage, discardPending, isRemoved, isSystem, pendingKey, removeMessages, retryPending, sendOptimistic, setMessageReactions, visiblePending,
 } from "@/lib/chat-cache";
 import type { ChatMessage, Conversation, Gif, Group, GroupMember, MessagePageData, MessageQuote, Reaction, UserCard } from "@/lib/types";
 import { Avatar } from "./Avatar";
+import { CallButtons, CallHistoryRow, isCallRecord, useCalls } from "./calls";
 import { ConfirmDialog, GifPicker, MessageMenu, ReactionPills } from "./chat-extras";
 import { GroupAvatar, useSystemText } from "./groups";
 import { MyPhotoPicker } from "./community";
@@ -29,6 +31,22 @@ function dayLabel(iso: string, locale: string) {
 }
 
 const IMAGE_TYPES = "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic";
+/** Yapıştırma/sürükle-bırakta kabul edilen görsel türleri (galeri düğmesiyle aynı) */
+const IMAGE_MIME = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
+const isHeic = (f: File) => /hei[cf]/i.test(f.type) || /\.hei[cf]$/i.test(f.name);
+
+/** Pano ya da sürükle-bırak verisindeki görsel dosyalar; desteklenmeyen görsel türü varsa `unsupported` true. */
+function imageFiles(data: DataTransfer | null) {
+  const files: File[] = [];
+  let unsupported = false;
+  if (!data) return { files, unsupported };
+  const list = data.files?.length ? Array.from(data.files) : Array.from(data.items ?? []).filter((it) => it.kind === "file").map((it) => it.getAsFile()).filter((f): f is File => !!f);
+  for (const f of list) {
+    if (IMAGE_MIME.includes(f.type) || isHeic(f)) files.push(f);
+    else if (f.type.startsWith("image/")) unsupported = true;
+  }
+  return { files, unsupported };
+}
 
 /** Galeriden seçilen görseli profil görseli akışıyla yükler; sohbete gönderilecek anahtarı döner. */
 async function uploadChatImage(file: File) {
@@ -276,8 +294,16 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
   const [toast, setToast] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const textInput = useRef<HTMLTextAreaElement>(null);
+  /** İfade → emoji çevirisinden sonra imlecin konacağı yer */
+  const caretAfter = useRef<number | null>(null);
+  /** Sohbetin üzerine görsel sürükleniyor */
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
   const plusRef = useRef<HTMLDivElement>(null);
   const quoteText = useQuoteText();
+  const calls = useCalls();
+  /** Arama yalnızca kabul edilmiş birebir sohbette (sunucu da denetler) */
+  const canCall = !gid && !!other && !!conversation && conversation.status === "accepted" && calls.enabled;
 
   const q = useInfiniteQuery({
     queryKey: ["messages", cid],
@@ -344,6 +370,14 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
     const el = scroller.current;
     if (el && atBottom.current) el.scrollTop = el.scrollHeight;
   }, [shownLastId, q.data?.pages.length]);
+
+  useLayoutEffect(() => {
+    const el = textInput.current, pos = caretAfter.current;
+    if (el && pos !== null) {
+      el.setSelectionRange(pos, pos);
+      caretAfter.current = null;
+    }
+  }, [text]);
 
   // Fotoğraflar sonradan yüklenip içeriği uzatır; kullanıcı en alttaysa en altta kalsın
   useEffect(() => {
@@ -453,7 +487,7 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
   }
 
   function submit() {
-    const body = text.trim();
+    const body = emoticonOnSend(text.trim());
     if (!body) return;
     setComposeError(null);
     if (cid) setText("");
@@ -467,13 +501,22 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
     });
   }
 
+  /** Yapıştırılan ya da sürüklenen görseller galeri akışıyla gönderilir (yeni sohbette yalnızca ilki: sohbeti o oluşturur). */
+  function sendImages(files: File[], unsupported: boolean) {
+    if (!files.length) {
+      if (unsupported) setUploadError(t("image_type_unsupported"));
+      return;
+    }
+    (cid ? files : files.slice(0, 1)).forEach((f) => void sendImage(f));
+  }
+
   async function sendImage(file: File | undefined) {
     if (fileInput.current) fileInput.current.value = "";
     if (!file) return;
     setUploadError(null);
     if (cid) {
       // Görsel anında yerel önizlemeyle eklenir; yükleme ve gönderim arka planda (hata olursa "Tekrar dene" ikisini de yineler)
-      const heic = /hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name);
+      const heic = isHeic(file);
       const url = heic ? "" : URL.createObjectURL(file);
       sendWith({}, { image: { url, width: 0, height: 0 } }, async () => ({ image_key: await uploadChatImage(file) }));
       return;
@@ -600,12 +643,45 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
   const last = messages.at(-1); // geçici mesajlar hariç
   const seen = !!(last && last.sender_id === meId && seenAt && seenAt >= new Date(last.created_at));
   const pendingMine = conversation?.status === "request" && !conversation.is_request_to_me;
+  /** Yazma alanı görünür mü (gelen mesaj isteğinde yok): sürükle-bırak yalnızca o zaman */
+  const canCompose = !!gid || !(conversation?.is_request_to_me && conversation.status === "request");
+  const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
   const selectedIds = selectable.filter((id) => selected.has(id));
   const canSelect = (id: string) =>
     selecting && selectable.includes(id) ? { checked: selected.has(id), onToggle: (shift: boolean) => toggleSelect(id, shift) } : undefined;
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col"
+      onDragEnter={(e) => {
+        if (!canCompose || selecting || !hasFiles(e)) return;
+        e.preventDefault();
+        dragDepth.current += 1;
+        setDragging(true);
+      }}
+      onDragOver={(e) => {
+        if (!canCompose || selecting || !hasFiles(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+      }}
+      onDragLeave={() => {
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (!dragDepth.current) setDragging(false);
+      }}
+      onDrop={(e) => {
+        dragDepth.current = 0;
+        setDragging(false);
+        if (!canCompose || selecting || !hasFiles(e)) return;
+        e.preventDefault();
+        const { files, unsupported } = imageFiles(e.dataTransfer);
+        sendImages(files, unsupported);
+      }}>
+      {dragging && (
+        <div aria-hidden className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-card border-2 border-dashed border-accent bg-bg/85">
+          <span className="flex items-center gap-2 text-[16px] font-semibold text-accent-text">
+            <Images className="h-5 w-5" strokeWidth={1.8} /> {t("drop_image")}
+          </span>
+        </div>
+      )}
       {selecting ? (
       <header className="flex min-h-[63px] items-center gap-2 bg-surface px-3 py-2.5 sm:px-4">
         <button type="button" onClick={exitSelection} aria-label={t("select_cancel")}
@@ -647,6 +723,7 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
             <span className="block truncate text-xs text-ink-muted">@{other.username}</span>
           </span>
         </Link>
+        {canCall && conversation && <CallButtons conversationId={conversation.id} peer={other} />}
         {cid && (
           <div className="relative">
             <button type="button" onClick={() => setMenu((x) => !x)} aria-label={t("more")} aria-expanded={menu} className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-surface-2"><MoreHorizontal className="h-5 w-5" /></button>
@@ -686,7 +763,9 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
             return (
               <div key={m.id} className="flex flex-col gap-2.5">
                 {showDay && <p className="my-2 text-center text-[13px] font-semibold text-ink-muted">{dayLabel(m.created_at, locale)}</p>}
-                {isSystem(m) ? (
+                {!gid && isCallRecord(m) ? (
+                  <CallHistoryRow m={m} meId={meId} conversationId={conversation?.id} peer={other} canCall={canCall} dim={selecting} />
+                ) : isSystem(m) ? (
                   <p id={`m-${m.id}`} className={clsx("mx-auto max-w-[44ch] px-3 text-center text-[13px] text-ink-muted", selecting && "opacity-60")}>
                     {systemText(m)}
                   </p>
@@ -781,7 +860,29 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
             <textarea
               ref={textInput}
               value={text}
-              onChange={(e) => { setText(e.target.value); setComposeError(null); }}
+              onChange={(e) => {
+                const next = e.target.value;
+                // ":D " → "😄 " (yalnızca tek başına duran ifadeler; "10:30" ve adresler değişmez)
+                const r = emoticonOnType(text, next, e.target.selectionStart ?? next.length);
+                if (r) caretAfter.current = r.caret;
+                setText(r ? r.text : next);
+                setComposeError(null);
+              }}
+              onPaste={(e) => {
+                const { files, unsupported } = imageFiles(e.clipboardData);
+                if (!files.length && !unsupported) return; // düz metin yapıştırma olduğu gibi
+                e.preventDefault();
+                // Panoda görselin yanında metin de varsa metin imlece eklenir
+                const plain = e.clipboardData.getData("text/plain");
+                // Finder/Gezgin'den kopyalanan dosyada metin yalnızca dosya adıdır; eklenmez
+                if (plain && !files.some((f) => f.name === plain.trim())) {
+                  const el = e.currentTarget;
+                  const a = el.selectionStart ?? text.length, b = el.selectionEnd ?? text.length;
+                  caretAfter.current = a + plain.length;
+                  setText(text.slice(0, a) + plain + text.slice(b));
+                }
+                sendImages(files, unsupported);
+              }}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}
               rows={1}
               maxLength={4000}

@@ -33,6 +33,8 @@ export type Me = UserCard & {
   /** Yeni yüklemelerde kullanılan varsayılan lisans ve indirme ayarı */
   default_license?: License;
   default_downloads_disabled?: boolean;
+  /** Beni kimler arayabilir (sesli/görüntülü arama) */
+  call_permission?: CallPermission;
 };
 
 export type Profile = UserCard & {
@@ -308,14 +310,43 @@ export type Conversation = {
 export type MessagePageData = { items: ChatMessage[]; next_cursor: string | null };
 
 export type SystemEvent = {
-  code: "created" | "joined" | "left" | "removed" | "renamed" | "photo_changed" | "photo_removed" | "promoted" | "demoted";
+  code: "created" | "joined" | "left" | "removed" | "renamed" | "photo_changed" | "photo_removed" | "promoted" | "demoted" | "call";
   /** İşlemi yapan; otomatik yönetici devrinde null */
   actor: UserCard | null;
   /** removed / promoted / demoted için etkilenen kişi */
   target: UserCard | null;
   /** created / renamed için grup adı */
   name: string | null;
+  /** code "call": birebir sohbette arama kaydı (actor = arayan) */
+  call?: CallSummary | null;
 };
+
+// ---------- Aramalar (LiveKit) ----------
+export type CallKind = "video" | "audio";
+export type CallStatus = "ringing" | "ongoing" | "ended" | "declined" | "missed" | "cancelled";
+export type CallPermission = "everyone" | "following" | "nobody";
+
+export type CallOut = {
+  id: string;
+  conversation_id: string;
+  kind: CallKind;
+  status: CallStatus;
+  caller: UserCard;
+  callee: UserCard;
+  created_at: string;
+  answered_at: string | null;
+  ended_at: string | null;
+  duration_sec: number | null;
+  /** LiveKit wss adresi */
+  url: string | null;
+  /** İsteyen katılımcının LiveKit jetonu; gerçek zamanlı olaylarda hiç gelmez */
+  token: string | null;
+};
+
+export type CallConfig = { enabled: boolean; url: string | null };
+
+/** Sohbetteki arama kaydı */
+export type CallSummary = { kind: CallKind; status: "completed" | "missed" | "declined" | "cancelled"; duration_sec: number | null };
 
 export type GroupRole = "admin" | "member";
 
