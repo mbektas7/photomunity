@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:livekit_client/livekit_client.dart' show VideoTrack, VideoTrackRenderer, VideoViewFit;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/api_client.dart';
 import '../core/l10n.dart';
@@ -126,10 +128,13 @@ class _CallScreenState extends ConsumerState<CallScreen> {
   void initState() {
     super.initState();
     CallScreen.isOpen = true;
+    // Arama ekranı açıkken ekran kararmasın / kilitlenmesin (özellikle görüntülü görüşmede)
+    WakelockPlus.enable().catchError((_) {});
   }
 
   @override
   void dispose() {
+    WakelockPlus.disable().catchError((_) {});
     CallScreen.isOpen = false;
     _ctrl.dismiss();
     super.dispose();
@@ -268,11 +273,17 @@ class CallView extends StatelessWidget {
               children: [
                 const SizedBox(height: 24),
                 if (remote == null) ...[
-                  if (!localFull) ...[
-                    const SizedBox(height: 32),
-                    Avatar(name: s.peer.displayName, url: s.peer.avatarUrl, size: 120),
-                    const SizedBox(height: 20),
-                  ],
+                  // Karşı tarafın profil fotoğrafı: çalarken, bağlanırken ve görüntü yokken hep görünür
+                  SizedBox(height: localFull ? 12 : 32),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.85), width: 3),
+                      boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 24)],
+                    ),
+                    child: Avatar(name: s.peer.displayName, url: s.peer.avatarUrl, size: localFull ? 96 : 128),
+                  ),
+                  const SizedBox(height: 20),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: Text(
@@ -285,7 +296,22 @@ class CallView extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                 ] else
-                  Text(s.peer.displayName, style: font(17, weight: 700, color: Colors.white)),
+                  // Görüntülü görüşmede üstte küçük fotoğraf + ad
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Avatar(name: s.peer.displayName, url: s.peer.avatarUrl, size: 30),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          s.peer.displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: font(17, weight: 700, color: Colors.white),
+                        ),
+                      ),
+                    ],
+                  ),
                 if (status != null)
                   Text(status, style: font(15.5, color: Colors.white70))
                 else if (s.since != null)
@@ -323,8 +349,7 @@ class _Backdrop extends StatelessWidget {
   const _Backdrop({required this.user});
   final UserCard user;
 
-  @override
-  Widget build(BuildContext context) => const DecoratedBox(
+  static const _gradient = DecoratedBox(
     decoration: BoxDecoration(
       gradient: LinearGradient(
         begin: Alignment.topCenter,
@@ -333,6 +358,23 @@ class _Backdrop extends StatelessWidget {
       ),
     ),
   );
+
+  @override
+  Widget build(BuildContext context) {
+    final url = user.avatarUrl;
+    if (url == null || url.isEmpty) return _gradient;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        _gradient,
+        ImageFiltered(
+          imageFilter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
+          child: Image.network(url, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+        ),
+        const ColoredBox(color: Color(0x99000000)),
+      ],
+    );
+  }
 }
 
 /// Kendi kameran: sürüklenebilir küçük pencere, bırakınca en yakın köşeye oturur.

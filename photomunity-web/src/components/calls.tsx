@@ -218,6 +218,35 @@ export function useCallConfig(enabled = true) {
 
 // ---------- Sağlayıcı ----------
 
+/**
+ * Arama sürerken (çalma dahil) ekranın kararmasını/kilitlenmesini engeller (Screen Wake Lock API).
+ * Sekme arka plana geçince tarayıcı kilidi bırakır; sekme yeniden görünür olunca tekrar istenir.
+ */
+function useScreenWakeLock(active: boolean) {
+  useEffect(() => {
+    if (!active || typeof navigator === "undefined" || !("wakeLock" in navigator)) return;
+    let lock: WakeLockSentinel | null = null;
+    let cancelled = false;
+    const request = async () => {
+      try {
+        if (document.visibilityState !== "visible") return;
+        lock = await navigator.wakeLock.request("screen");
+        if (cancelled) void lock.release().catch(() => {});
+      } catch { /* pil tasarrufu ya da izin: sessizce geç */ }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && (!lock || lock.released)) void request();
+    };
+    void request();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      if (lock && !lock.released) void lock.release().catch(() => {});
+    };
+  }, [active]);
+}
+
 export function CallProvider({ children }: { children: React.ReactNode }) {
   const { data: me } = useMe();
   const config = useCallConfig(!!me);
@@ -227,6 +256,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
   const [view, setView] = useState<View | null>(null);
   const viewRef = useRef<View | null>(null);
+  useScreenWakeLock(!!view && (view.t === "outgoing" || view.t === "incoming" || view.t === "active" || view.t === "preparing"));
   const [media, setMedia] = useState<Media>(EMPTY_MEDIA);
   const [minimized, setMinimized] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
