@@ -2208,6 +2208,17 @@
       "s2_b": "Çekirdeğin hangi yönde ve ne yükseklikte olacağını pusulada izle.",
       "s3_t": "En iyi pencere",
       "s3_b": "Çekirdek yeterince yüksek, gökyüzü karanlık ve Ay ufkun altındaysa en iyi pencere vurgulanır."
+    },
+    "contest_manage": {
+      "title": "Yarışma yönetimi",
+      "s1_t": "Tarihler ve içerik",
+      "s1_b": "Yayından sonra da başlığı, açıklamayı, kuralları, ödülleri ve henüz geçmemiş tarihleri değiştirebilirsin. Katılımcılara ve jüriye bilgi gider.",
+      "s2_t": "Jüri",
+      "s2_b": "Jüri üyelerini kullanıcı adı ya da e-postayla davet et, ağırlıklarını belirle. Halk oylamalı yarışmada jüri gerekmez.",
+      "s3_t": "Başvurular",
+      "s3_b": "Gelen her fotoğrafı ve kimin gönderdiğini görürsün; tıklayıp büyütebilir, kurala aykırı olanı gerekçesiyle geçersiz sayabilirsin. Jüri ve oy verenler isimleri görmez.",
+      "s4_t": "Sonuçlar",
+      "s4_b": "Oylama bitince sonuç önizlemesine bakabilir, ilan tarihini beklemeden sonuçları açıklayabilirsin."
     }
   }
 }

@@ -481,9 +481,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/contests/:id/manage',
         parentNavigatorKey: _rootKey,
-        builder: (_, s) => ContestManageScreen(
-          id: s.pathParameters['id']!,
-          created: s.uri.queryParameters['created'] == '1',
+        builder: (_, s) => ModuleIntro(
+          module: 'contest_manage',
+          child: ContestManageScreen(
+            id: s.pathParameters['id']!,
+            created: s.uri.queryParameters['created'] == '1',
+          ),
         ),
       ),
       GoRoute(

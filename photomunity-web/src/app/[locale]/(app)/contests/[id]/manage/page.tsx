@@ -9,6 +9,7 @@ import { Suspense, useMemo, useState } from "react";
 import { Avatar } from "@/components/Avatar";
 import { RankBadge, FilterTabs, StageStepper, entryNumbers, relTime, smallImage } from "@/components/contest-ui";
 import { ContestForm, type ContestBody } from "@/components/ContestForm";
+import { HowItWorks } from "@/components/intro";
 import { Button, Notice, TextField, buttonClass } from "@/components/ui";
 import { Link } from "@/i18n/navigation";
 import { ApiError, api } from "@/lib/api";
@@ -63,7 +64,7 @@ function Manage() {
             <ChevronLeft className="h-[18px] w-[18px]" aria-hidden />
           </Link>
           <div className="min-w-0 flex-1 xl:flex-none">
-            <h1 className="truncate text-[17px] font-bold">{c.title}</h1>
+            <h1 className="flex items-center gap-2 truncate text-[17px] font-bold">{c.title} <HowItWorks module="contest_manage" /></h1>
             <p className="truncate text-caption text-ink-muted">{t("panel_subtitle", { community: c.community.name })}</p>
           </div>
           <div className="order-last flex min-w-0 w-full justify-start overflow-x-auto xl:order-none xl:w-auto xl:flex-1 xl:justify-center">

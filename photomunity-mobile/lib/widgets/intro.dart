@@ -16,6 +16,10 @@ import 'design.dart';
 /// "görülmüş" sayılır; belirli modülleri göstermek için [Intros.debugUnseen] verilir.
 const introsEnabled = bool.fromEnvironment('INTROS', defaultValue: true);
 
+/// Tanıtım yalnızca gerçekten yol gösterilmesi gereken ekranlarda çıkar (ilk girişte bir kez; "Geç" de
+/// görüldü sayılır ve bir daha çıkmaz). Diğer modüllerin kayıtları dursa da gösterilmez.
+const autoIntroModules = {'upload', 'contest_manage', 'night_ar'};
+
 class IntroStep {
   const IntroStep(this.icon);
   final IconData icon;
@@ -57,6 +61,12 @@ const introModules = <String, IntroModule>{
     IntroStep(LucideIcons.usersRound),
     IntroStep(LucideIcons.newspaper),
     IntroStep(LucideIcons.calendarDays),
+    IntroStep(LucideIcons.trophy),
+  ]),
+  'contest_manage': IntroModule(_gold, [
+    IntroStep(LucideIcons.calendarClock),
+    IntroStep(LucideIcons.gavel),
+    IntroStep(LucideIcons.images),
     IntroStep(LucideIcons.trophy),
   ]),
   'contests': IntroModule(_gold, [
@@ -193,7 +203,7 @@ class Intros {
 
   /// İlk açılışta gösterir. Ekran en üstte değilse (üstünde başka sayfa ya da pencere varsa) atlanır.
   static Future<void> maybeShow(BuildContext context, String module) async {
-    if (!introsEnabled || _showing || !introModules.containsKey(module)) return;
+    if (!introsEnabled || _showing || !introModules.containsKey(module) || !autoIntroModules.contains(module)) return;
     final seen = await _load();
     if (seen.contains(module)) return;
     // Bildirim izni penceresi açıksa kapanmasını bekle
@@ -276,7 +286,9 @@ class _IntroGateState extends State<IntroGate> {
     valueListenable: Intros.seenVersion,
     builder: (context, _, _) {
       // Depo okunana kadar da gizli: görülmüş bir modülde düğme bir an bile yanıp sönmesin
-      if (!introsEnabled || Intros.isSeen(widget.module) != false) return const SizedBox.shrink();
+      if (!introsEnabled || !autoIntroModules.contains(widget.module) || Intros.isSeen(widget.module) != false) {
+        return const SizedBox.shrink();
+      }
       final trailing = widget.trailing;
       return trailing == null ? widget.child : Row(mainAxisSize: MainAxisSize.min, children: [widget.child, trailing]);
     },

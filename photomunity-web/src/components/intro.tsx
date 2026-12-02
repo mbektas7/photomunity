@@ -24,6 +24,7 @@ export const INTROS = {
   map: [MapIcon, MapPin, EyeOff],
   communities: [UserPlus, Newspaper, CalendarDays, Trophy],
   contests: [Upload, Gavel, Trophy, EyeOff],
+  contest_manage: [CalendarDays, Gavel, ImageIcon, Trophy],
   themes: [Sparkles, Send, Heart, Award],
   critique: [MessageSquareText, ListOrdered, ThumbsUp],
   collections: [FolderOpen, SlidersHorizontal, Share2],
@@ -52,6 +53,12 @@ const TONES = [
   "bg-surface-2 text-ink",
   "bg-accent text-accent-ink",
 ];
+
+/**
+ * Tanıtım yalnızca gerçekten yol gösterilmesi gereken ekranlarda çıkar: ilk girişte bir kez, "Geç" de görüldü
+ * sayılır. Diğer modüllerde ne kendiliğinden açılır ne de "?" düğmesi görünür.
+ */
+const AUTO_INTROS = new Set<IntroModule>(["upload", "contest_manage", "jury"]);
 
 const storageKey = (m: IntroModule) => `intro.seen.${m}`;
 /** Saklama kapalıysa bu oturumda tekrar gösterilmesin diye */
@@ -97,9 +104,10 @@ export function HowItWorks({ module, auto = true, publicOk = false, tone = "defa
   useEffect(() => {
     setSeen(isSeen(module));
   }, [module]);
+  const enabled = AUTO_INTROS.has(module);
 
   useEffect(() => {
-    if (!auto || isLoading || (!me && !publicOk) || pathname.includes("/welcome")) return;
+    if (!enabled || !auto || isLoading || (!me && !publicOk) || pathname.includes("/welcome")) return;
     // Hesap tanıtımı (onboarding) bitmeden modül tanıtımları kendiliğinden açılmaz
     if (me && me.onboarding_done === false) return;
     if (isSeen(module)) return;
@@ -108,11 +116,11 @@ export function HowItWorks({ module, auto = true, publicOk = false, tone = "defa
       setOpen(true);
     }, 450);
     return () => window.clearTimeout(id);
-  }, [auto, isLoading, me, publicOk, pathname, module]);
+  }, [enabled, auto, isLoading, me, publicOk, pathname, module]);
 
   return (
     <>
-      {!seen && <button
+      {enabled && !seen && <button
         type="button"
         onClick={() => setOpen(true)}
         aria-label={t("how")}

@@ -2208,6 +2208,17 @@
       "s2_b": "Follow on the compass which direction the core will be and how high.",
       "s3_t": "Best window",
       "s3_b": "When the core is high enough, the sky is dark and the moon is down, the best window is highlighted."
+    },
+    "contest_manage": {
+      "title": "Managing a contest",
+      "s1_t": "Dates and content",
+      "s1_b": "Even after publishing you can change the title, description, rules, prizes and any dates that haven't passed yet. Entrants and judges are informed.",
+      "s2_t": "Judges",
+      "s2_b": "Invite judges by username or email and set their weight. Public-vote contests need no judges.",
+      "s3_t": "Entries",
+      "s3_b": "You see every photo and who sent it; click to preview, and disqualify rule-breaking entries with a reason. Judges and voters don't see names.",
+      "s4_t": "Results",
+      "s4_b": "When voting ends, check the results preview and announce them without waiting for the results date."
     }
   }
 }
