@@ -100,7 +100,22 @@ const PUSH_TYPES = ["new_follower", "photo_liked", "photo_published", "photo_rej
 
 const EMAIL_TYPES = ["contest_updated"] as const;
 
-type NotificationPrefs = { push: Record<string, boolean>; email?: Record<string, boolean> };
+type Sound = "default" | "shutter" | "film";
+type NotificationPrefs = { sound?: Sound; push: Record<string, boolean>; email?: Record<string, boolean> };
+
+/** Bildirim sesi (mobil uygulamada çalar). Sistem sesi cihaza bağlı olduğu için dinletilemez. */
+const SOUNDS: { key: Sound; file?: string }[] = [
+  { key: "default" },
+  { key: "shutter", file: "/sounds/pm_shutter.wav" },
+  { key: "film", file: "/sounds/pm_film.wav" },
+];
+
+function playSound(file?: string) {
+  if (!file) return;
+  try {
+    void new Audio(file).play().catch(() => {});
+  } catch { /* tarayıcı sesi engelleyebilir */ }
+}
 
 export function NotificationSettingsForm() {
   const t = useTranslations("settings");
@@ -108,10 +123,17 @@ export function NotificationSettingsForm() {
   const key = ["notification-settings"];
   const { data } = useQuery({ queryKey: key, queryFn: () => api<NotificationPrefs>("me/notification-settings") });
   const save = useMutation({
-    mutationFn: (patch: { push?: Record<string, boolean>; email?: Record<string, boolean> }) =>
-      api<NotificationPrefs>("me/notification-settings", { method: "PATCH", body: { push: patch.push ?? {}, email: patch.email ?? {} } }),
+    mutationFn: (patch: { sound?: Sound; push?: Record<string, boolean>; email?: Record<string, boolean> }) =>
+      api<NotificationPrefs>("me/notification-settings", {
+        method: "PATCH",
+        body: { push: patch.push ?? {}, email: patch.email ?? {}, ...(patch.sound ? { sound: patch.sound } : {}) },
+      }),
     onMutate: (patch) =>
-      qc.setQueryData<NotificationPrefs>(key, (cur) => ({ push: { ...cur?.push, ...patch.push }, email: { ...cur?.email, ...patch.email } })),
+      qc.setQueryData<NotificationPrefs>(key, (cur) => ({
+        sound: patch.sound ?? cur?.sound,
+        push: { ...cur?.push, ...patch.push },
+        email: { ...cur?.email, ...patch.email },
+      })),
     onSuccess: (res) => qc.setQueryData(key, res),
     onError: () => qc.invalidateQueries({ queryKey: key }),
   });
@@ -128,6 +150,34 @@ export function NotificationSettingsForm() {
   );
   return (
     <div className="flex flex-col gap-6">
+      <fieldset>
+        <legend className="text-[15px] font-semibold">{t("sound_title")}</legend>
+        <p className="mt-0.5 text-sm text-ink-muted">{t("sound_lead")}</p>
+        <ul className="mt-2 divide-y divide-line overflow-hidden rounded-card bg-surface">
+          {SOUNDS.map(({ key: s, file }) => (
+            <li key={s} className="flex items-center justify-between gap-4 px-4 py-3">
+              <label className="flex flex-1 cursor-pointer items-center gap-3 text-[15px]">
+                <input
+                  type="radio"
+                  name="notification-sound"
+                  className="h-4 w-4 accent-[var(--color-accent)]"
+                  checked={(data.sound ?? "default") === s}
+                  onChange={() => {
+                    save.mutate({ sound: s });
+                    playSound(file);
+                  }}
+                />
+                {t(`sound.${s}`)}
+              </label>
+              {file && (
+                <button type="button" onClick={() => playSound(file)} className="rounded-pill px-3 py-1.5 text-sm font-semibold text-accent-text hover:bg-surface-2">
+                  {t("sound_preview")}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </fieldset>
       <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
         {PUSH_TYPES.map((type) => row(t(`push.${type}`), !!data.push[type], (v) => save.mutate({ push: { [type]: v } })))}
       </ul>

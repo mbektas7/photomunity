@@ -37,6 +37,7 @@ dependencies:
   share_plus: ^12.0.2
   path_provider: ^2.1.6
   qr: ^4.0.1
+  audioplayers: ^6.8.1
 
 dev_dependencies:
   flutter_test:
@@ -51,6 +52,7 @@ flutter:
   assets:
     - assets/brand/
     - assets/tools/
+    - assets/sounds/
   fonts:
     - family: BricolageGrotesque
       fonts:

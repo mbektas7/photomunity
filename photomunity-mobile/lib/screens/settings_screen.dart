@@ -1,3 +1,4 @@
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -759,6 +760,98 @@ const _newPushTypes = {'plan_join', 'contest_updated', 'group_invite', 'new_grou
 /// Bilgilendirme e-postaları (hesap güvenliği e-postaları kapatılamaz).
 const _emailTypes = ['contest_updated'];
 
+/// Bildirim sesi: sistem varsayılanı ya da uygulamanın iki deklanşör sesi (sunucu push'ta bu sesi seçer).
+const _sounds = ['default', 'shutter', 'film'];
+const _soundAsset = {'shutter': 'sounds/pm_shutter.wav', 'film': 'sounds/pm_film.wav'};
+
+final _soundProvider = FutureProvider.autoDispose<String>((ref) async {
+  final res = await ref.read(apiProvider).get<Map<String, dynamic>>('/me/notification-settings');
+  return (res['sound'] as String?) ?? 'default';
+});
+
+class _SoundPicker extends ConsumerStatefulWidget {
+  const _SoundPicker();
+
+  @override
+  ConsumerState<_SoundPicker> createState() => _SoundPickerState();
+}
+
+class _SoundPickerState extends ConsumerState<_SoundPicker> {
+  final _player = AudioPlayer();
+  String? _local;
+
+  @override
+  void dispose() {
+    _player.dispose();
+    super.dispose();
+  }
+
+  Future<void> _preview(String sound) async {
+    final asset = _soundAsset[sound];
+    if (asset == null) return; // sistem sesi cihaz ayarındadır; uygulama içinden çalınamaz
+    try {
+      await _player.stop();
+      await _player.play(AssetSource(asset));
+    } catch (_) {}
+  }
+
+  Future<void> _select(String sound, String previous) async {
+    setState(() => _local = sound);
+    _preview(sound);
+    try {
+      await ref.read(apiProvider).patch<dynamic>('/me/notification-settings', {'sound': sound});
+    } catch (e) {
+      if (mounted) {
+        setState(() => _local = previous);
+        toast(context, errorText(context, e));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = L10n.of(context);
+    final p = context.palette;
+    final saved = ref.watch(_soundProvider).asData?.value;
+    if (saved == null) return const SizedBox.shrink();
+    final current = _local ?? saved;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 8),
+        Text(t('settings.sound'), style: font(15, weight: 700, color: p.ink)),
+        const SizedBox(height: 2),
+        Text(t('settings.sound_lead'), style: font(13, color: p.inkMuted)),
+        const SizedBox(height: 4),
+        RadioGroup<String>(
+          groupValue: current,
+          onChanged: (v) {
+            if (v != null && v != current) _select(v, current);
+          },
+          child: Column(
+            children: [
+              for (final s in _sounds)
+                RadioListTile<String>(
+                  contentPadding: EdgeInsets.zero,
+                  value: s,
+                  title: Text(t('settings.sound.$s'), style: font(15, color: p.ink)),
+                  secondary: _soundAsset.containsKey(s)
+                      ? IconButton(
+                          tooltip: t('settings.sound_preview'),
+                          onPressed: () => _preview(s),
+                          icon: const Icon(LucideIcons.play),
+                        )
+                      : null,
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+}
+
 /// Anahtarlar: push türleri olduğu gibi, e-posta tercihleri `email.<tür>`.
 final _notificationSettingsProvider =
     FutureProvider.autoDispose<Map<String, bool>>((ref) async {
@@ -816,6 +909,7 @@ class _NotificationSettingsState extends ConsumerState<_NotificationSettings> {
           )
         else
         ...[
+          const _SoundPicker(),
           for (final type in _pushTypes)
             // Yeni türler sunucu ayarlarında varsa gösterilir
             if (!_newPushTypes.contains(type) || saved.containsKey(type))

@@ -328,6 +328,14 @@
     "email_lead": "Informational emails. Account security emails can't be turned off.",
     "email": {
       "contest_updated": "Email me when a contest changes"
+    },
+    "sound_title": "Notification sound",
+    "sound_lead": "The sound for Photomunity notifications in the mobile app.",
+    "sound_preview": "Play",
+    "sound": {
+      "default": "System default",
+      "shutter": "Shutter",
+      "film": "Analog film"
     }
   },
   "auth": {

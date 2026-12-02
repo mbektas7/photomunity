@@ -328,6 +328,14 @@
     "email_lead": "Bilgilendirme e-postaları. Hesap güvenliğiyle ilgili e-postalar kapatılamaz.",
     "email": {
       "contest_updated": "Yarışma değişikliklerini e-postayla bildir"
+    },
+    "sound_title": "Bildirim sesi",
+    "sound_lead": "Mobil uygulamada Photomunity bildirimlerinde çalacak ses.",
+    "sound_preview": "Dinle",
+    "sound": {
+      "default": "Sistem varsayılanı",
+      "shutter": "Deklanşör",
+      "film": "Analog film"
     }
   },
   "auth": {
