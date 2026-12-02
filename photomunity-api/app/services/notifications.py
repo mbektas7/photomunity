@@ -8,7 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core import database
 from app.models import DeviceToken, Notification, User
-from app.services.push import get_fcm
+from app.services.push import get_fcm, user_sound
 
 log = logging.getLogger("photomunity.notifications")
 
@@ -161,7 +161,8 @@ async def deliver(notification_ids: list[uuid.UUID]) -> None:
             if fcm is None:
                 log.info("push (dev) -> %s: %s %s", user.username, body, data)
                 continue
-            invalid = [t for t in tokens if not await fcm.send(t, "Photomunity", body, data)]
+            sound = user_sound(user.notification_prefs)
+            invalid = [t for t in tokens if not await fcm.send(t, "Photomunity", body, data, sound)]
             if invalid:
                 await db.execute(delete(DeviceToken).where(DeviceToken.token.in_(invalid)))
         await db.commit()
@@ -182,7 +183,8 @@ async def push_direct(user_id: uuid.UUID, type_: str, actor_name: str, data: dic
         if fcm is None:
             log.info("push (dev) -> %s: %s %s", user.username, body, data)
             return
-        invalid = [t for t in tokens if not await fcm.send(t, "Photomunity", body, {"type": type_, **data})]
+        sound = user_sound(user.notification_prefs)
+        invalid = [t for t in tokens if not await fcm.send(t, "Photomunity", body, {"type": type_, **data}, sound)]
         if invalid:
             await db.execute(delete(DeviceToken).where(DeviceToken.token.in_(invalid)))
             await db.commit()

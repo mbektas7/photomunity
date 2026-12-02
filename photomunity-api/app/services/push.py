@@ -35,16 +35,18 @@ class FcmClient:
         self._token, self._expires = body["access_token"], time.time() + body.get("expires_in", 3600)
         return self._token
 
-    async def send(self, token: str, title: str, body: str, data: dict[str, str]) -> bool:
-        """Gönderildiyse True; token artık geçersizse False döner (çağıran token'ı siler)."""
+    async def send(self, token: str, title: str, body: str, data: dict[str, str], sound: str = "default") -> bool:
+        """Gönderildiyse True; token artık geçersizse False döner (çağıran token'ı siler).
+        [sound]: kullanıcının seçtiği bildirim sesi (NOTIFICATION_SOUNDS anahtarı)."""
+        apns_sound, channel = NOTIFICATION_SOUNDS.get(sound, NOTIFICATION_SOUNDS["default"])
         url = f"https://fcm.googleapis.com/v1/projects/{self.sa['project_id']}/messages:send"
         message = {
             "message": {
                 "token": token,
                 "notification": {"title": title, "body": body},
                 "data": data,
-                "apns": {"payload": {"aps": {"sound": "default"}}},
-                "android": {"priority": "high", "notification": {"channel_id": "default"}},
+                "apns": {"payload": {"aps": {"sound": apns_sound}}},
+                "android": {"priority": "high", "notification": {"channel_id": channel}},
             }
         }
         async with httpx.AsyncClient(timeout=10) as client:
@@ -60,6 +62,20 @@ class FcmClient:
             return False
         log.warning("FCM %s: %s", r.status_code, r.text[:300])
         return True
+
+
+# Bildirim sesleri: anahtar → (iOS uygulama paketindeki ses dosyası, Android bildirim kanalı).
+# Android'de kanalın sesi sonradan değişmez; bu yüzden her ses ayrı bir kanaldır (uygulama kanalları oluşturur).
+NOTIFICATION_SOUNDS: dict[str, tuple[str, str]] = {
+    "default": ("default", "default"),
+    "shutter": ("pm_shutter.caf", "pm_shutter"),
+    "film": ("pm_film.caf", "pm_film"),
+}
+
+
+def user_sound(prefs: dict | None) -> str:
+    s = (prefs or {}).get("sound", "default")
+    return s if s in NOTIFICATION_SOUNDS else "default"
 
 
 _client: FcmClient | None = None

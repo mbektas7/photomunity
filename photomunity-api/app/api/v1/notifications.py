@@ -10,6 +10,7 @@ from app.core.database import get_db
 from app.core.errors import request_locale
 from app.core.security import utcnow
 from app.models import DeviceToken, Notification, User
+from app.services.push import user_sound
 from app.schemas import DeviceIn, MarkReadIn, NotificationOut, NotificationPage, NotificationPhoto, NotificationSettings, UserCard
 from app.services import storage
 from app.services.notifications import EMAIL_DEFAULTS, PUSH_DEFAULTS, render
@@ -82,7 +83,8 @@ async def unregister_device(token: str, user: User = Depends(get_current_user), 
 def _settings(user: User) -> NotificationSettings:
     saved = (user.notification_prefs or {}).get("push", {})
     saved_email = (user.notification_prefs or {}).get("email", {})
-    return NotificationSettings(push={k: bool(saved.get(k, v)) for k, v in PUSH_DEFAULTS.items()},
+    return NotificationSettings(sound=user_sound(user.notification_prefs),
+                                push={k: bool(saved.get(k, v)) for k, v in PUSH_DEFAULTS.items()},
                                 email={k: bool(saved_email.get(k, v)) for k, v in EMAIL_DEFAULTS.items()})
 
 
@@ -97,6 +99,9 @@ async def update_settings(body: NotificationSettings, user: User = Depends(get_c
     push.update({k: bool(v) for k, v in body.push.items() if k in PUSH_DEFAULTS})
     email = {**(user.notification_prefs or {}).get("email", {})}
     email.update({k: bool(v) for k, v in body.email.items() if k in EMAIL_DEFAULTS})
-    user.notification_prefs = {**(user.notification_prefs or {}), "push": push, "email": email}
+    prefs = {**(user.notification_prefs or {}), "push": push, "email": email}
+    if body.sound is not None:
+        prefs["sound"] = body.sound
+    user.notification_prefs = prefs
     await db.commit()
     return _settings(user)

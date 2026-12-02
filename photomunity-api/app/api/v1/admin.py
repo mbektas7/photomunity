@@ -26,7 +26,7 @@ from app.models import (
 from app.schemas import ImageVariant, UserCard
 from app.services import storage
 from app.services.contests import contest_status, entry_counts, validate_dates
-from app.services.push import get_fcm
+from app.services.push import user_sound, get_fcm
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 public = APIRouter(tags=["announcements"])
@@ -697,7 +697,9 @@ async def _push_announcement(user_ids: list[uuid.UUID], a: dict) -> None:
     async with database.SessionLocal() as db:
         for i in range(0, len(user_ids), 500):
             chunk = user_ids[i:i + 500]
-            locales = dict((await db.execute(select(User.id, User.locale).where(User.id.in_(chunk)))).all())
+            rows = (await db.execute(select(User.id, User.locale, User.notification_prefs).where(User.id.in_(chunk)))).all()
+            locales = {uid: loc for uid, loc, _ in rows}
+            sounds = {uid: user_sound(prefs) for uid, _, prefs in rows}
             invalid: list[str] = []
             for uid, token in (await db.execute(select(DeviceToken.user_id, DeviceToken.token).where(DeviceToken.user_id.in_(chunk)))).all():
                 lang = "tr" if locales.get(uid) == "tr" else "en"
@@ -706,7 +708,7 @@ async def _push_announcement(user_ids: list[uuid.UUID], a: dict) -> None:
                     import logging
                     logging.getLogger("photomunity.notifications").info("push (dev) duyuru -> %s: %s", uid, a[f"title_{lang}"])
                     continue
-                if not await fcm.send(token, a[f"title_{lang}"], a[f"body_{lang}"], data):
+                if not await fcm.send(token, a[f"title_{lang}"], a[f"body_{lang}"], data, sounds.get(uid, "default")):
                     invalid.append(token)
             if invalid:
                 await db.execute(delete(DeviceToken).where(DeviceToken.token.in_(invalid)))

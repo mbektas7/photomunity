@@ -388,6 +388,8 @@ class DeviceIn(BaseModel):
 
 
 class NotificationSettings(BaseModel):
+    # Bildirim sesi: default (sistem) | shutter (deklanşör) | film (analog film). PATCH'te gönderilmezse değişmez.
+    sound: Literal["default", "shutter", "film"] | None = None
     push: dict[str, bool] = Field(default_factory=dict)
     email: dict[str, bool] = Field(default_factory=dict)  # bilgilendirme e-postaları (ör. contest_updated)
 
