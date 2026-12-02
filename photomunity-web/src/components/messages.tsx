@@ -7,23 +7,28 @@ import { useLocale, useTranslations } from "next-intl";
 import { Link, usePathname } from "@/i18n/navigation";
 import { api } from "@/lib/api";
 import { relativeTime } from "@/lib/relative-time";
-import type { Conversation } from "@/lib/types";
+import type { Conversation, MessageUnread } from "@/lib/types";
 import { Avatar } from "./Avatar";
 
 export function useMessageUnread(enabled = true) {
   return useQuery({
     queryKey: ["messages-unread"],
     enabled,
-    queryFn: () => api<{ inbox: number; requests: number }>("messages/unread-count"),
+    queryFn: () => api<MessageUnread>("messages/unread-count"),
     refetchInterval: 60_000,
   });
+}
+
+/** Menüdeki mesaj rozeti: birebir gelen kutusu + istekler + gruplar + bekleyen grup davetleri. */
+export function unreadTotal(d: MessageUnread | undefined) {
+  return (d?.inbox ?? 0) + (d?.requests ?? 0) + (d?.groups ?? 0) + (d?.group_invites ?? 0);
 }
 
 export function MessagesLink() {
   const t = useTranslations("nav");
   const pathname = usePathname();
   const { data } = useMessageUnread();
-  const count = (data?.inbox ?? 0) + (data?.requests ?? 0);
+  const count = unreadTotal(data);
   return (
     <Link
       href="/messages"

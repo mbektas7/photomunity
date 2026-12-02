@@ -2,17 +2,18 @@
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { AlertCircle, Aperture, ArrowLeft, Clock3, Images, LocateFixed, MapPin, MoreHorizontal, Plus, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
+import { AlertCircle, Aperture, ArrowLeft, BellOff, Clock3, Images, Info, LocateFixed, MapPin, MoreHorizontal, Plus, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useRouter } from "@/i18n/navigation";
 import { ApiError, api, uploadToStorage } from "@/lib/api";
 import {
-  type PendingMessage, appendMessage, discardPending, isRemoved, pendingKey, removeMessages, retryPending, sendOptimistic, setMessageReactions, visiblePending,
+  type PendingMessage, appendMessage, discardPending, isRemoved, isSystem, pendingKey, removeMessages, retryPending, sendOptimistic, setMessageReactions, visiblePending,
 } from "@/lib/chat-cache";
-import type { ChatMessage, Conversation, Gif, MessagePageData, MessageQuote, Reaction, UserCard } from "@/lib/types";
+import type { ChatMessage, Conversation, Gif, Group, GroupMember, MessagePageData, MessageQuote, Reaction, UserCard } from "@/lib/types";
 import { Avatar } from "./Avatar";
 import { ConfirmDialog, GifPicker, MessageMenu, ReactionPills } from "./chat-extras";
+import { GroupAvatar, useSystemText } from "./groups";
 import { MyPhotoPicker } from "./community";
 import { ReportDialog } from "./ReportDialog";
 import { Button, Notice, buttonClass } from "./ui";
@@ -52,11 +53,14 @@ function quoteOf(m: ChatMessage): Pick<MessageQuote, "kind" | "preview"> {
 /** Herkesten silme isteğinde tek seferde gönderilebilecek en fazla mesaj */
 const DELETE_BATCH = 100;
 
-function Bubble({ m, mine, meId, otherName, onMenu, onReact, onJump, status, error, onRetry, onDiscard, selecting, select }: {
+function Bubble({ m, mine, meId, nameOf, sender, onMenu, onReact, onJump, status, error, onRetry, onDiscard, selecting, select }: {
   m: ChatMessage;
   mine: boolean;
   meId: string;
-  otherName: string;
+  /** Cevap alıntısındaki gönderen adı */
+  nameOf: (id: string) => string;
+  /** Grup sohbetinde başkasının mesajı: gönderen adı ve avatarı ("show" yalnızca art arda mesajların ilki için) */
+  sender?: { user: UserCard | null; show: boolean };
   onMenu?: (m: ChatMessage, rect: DOMRect) => void;
   onReact?: (m: ChatMessage, emoji: string) => void;
   onJump: (id: string) => void;
@@ -84,7 +88,17 @@ function Bubble({ m, mine, meId, otherName, onMenu, onReact, onJump, status, err
   const deletedQuote = r?.kind === "deleted";
 
   const row = (
-    <div id={`m-${m.id}`} className={clsx("group flex min-w-0 flex-1 items-center gap-1.5", mine ? "flex-row-reverse" : "flex-row")}>
+    <div id={`m-${m.id}`} className={clsx("group flex min-w-0 flex-1 gap-1.5", sender ? "items-end" : "items-center", mine ? "flex-row-reverse" : "flex-row")}>
+      {sender && (
+        // Grup: başkasının mesajında gönderen avatarı (art arda mesajlarda yalnızca ilkinde; hizalama için boşluk kalır)
+        <span className={clsx("w-8 shrink-0 self-start", sender.show && "pt-[22px]")}>
+          {sender.show && sender.user && (
+            <Link href={`/u/${sender.user.username}`} aria-label={sender.user.display_name} tabIndex={-1}>
+              <Avatar name={sender.user.display_name} url={sender.user.avatar_url} size={32} />
+            </Link>
+          )}
+        </span>
+      )}
       <div
         ref={body}
         className={clsx("max-w-[78%] sm:max-w-[62%]", mine ? "items-end" : "items-start", "flex flex-col gap-1", status === "sending" && "opacity-60")}
@@ -100,10 +114,13 @@ function Bubble({ m, mine, meId, otherName, onMenu, onReact, onJump, status, err
         onTouchEnd={() => clearTimeout(press.current)}
         onTouchMove={() => clearTimeout(press.current)}
       >
+        {sender?.show && (
+          <span className="px-1 text-[12.5px] font-semibold text-ink-muted">{sender.user?.display_name ?? nameOf(m.sender_id)}</span>
+        )}
         {r && (
           <button type="button" onClick={() => onJump(r.id)} disabled={deletedQuote}
             className={clsx("max-w-full rounded-[14px] border-l-[3px] px-3 py-1.5 text-left text-[13px]", mine ? "border-accent bg-accent-tint" : "border-line bg-surface-2")}>
-            <span className="block font-semibold">{r.sender_id === meId ? t("you") : otherName}</span>
+            <span className="block font-semibold">{nameOf(r.sender_id)}</span>
             <span className={clsx("line-clamp-2 break-words text-ink-muted", deletedQuote && "italic")}>{quoteText(r)}</span>
           </button>
         )}
@@ -209,13 +226,30 @@ function Bubble({ m, mine, meId, otherName, onMenu, onReact, onJump, status, err
   );
 }
 
-/** Tek sohbet. `conversation` yoksa yeni sohbet: ilk mesaj gönderilince oluşturulur. */
-export function Thread({ conversation, other, meId, initialText = "" }: { conversation: Conversation | null; other: UserCard; meId: string; /** Yazma alanına önceden konan metin (ör. lisans isteği) */ initialText?: string }) {
+/**
+ * Tek sohbet. `conversation` yoksa yeni sohbet: ilk mesaj gönderilince oluşturulur.
+ * `group` verilirse grup sohbeti: aynı balonlar, gönderen adı/avatarı, sistem mesajları; istek/engelleme yok.
+ */
+export function Thread({ conversation, other, group, meId, initialText = "" }: {
+  conversation: Conversation | null;
+  /** Birebir sohbetin karşı tarafı (grupta yok) */
+  other?: UserCard | null;
+  group?: Group | null;
+  meId: string;
+  /** Yazma alanına önceden konan metin (ör. lisans isteği) */
+  initialText?: string;
+}) {
   const t = useTranslations("messages");
+  const tg = useTranslations("groups");
   const locale = useLocale();
   const router = useRouter();
   const qc = useQueryClient();
-  const cid = conversation?.id;
+  const gid = group?.id;
+  // Mesaj önbelleği sohbet ya da grup kimliğiyle tutulur (ikisi de UUID; çakışmaz)
+  const cid = gid ?? conversation?.id;
+  const base = gid ? `groups/${gid}` : `conversations/${cid}`;
+  const otherName = other?.display_name ?? "";
+  const systemText = useSystemText(meId);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -249,7 +283,7 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
     queryKey: ["messages", cid],
     enabled: !!cid,
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam }) => api<MessagePageData>(`conversations/${cid}/messages${pageParam ? `?before=${encodeURIComponent(pageParam)}` : ""}`),
+    queryFn: ({ pageParam }) => api<MessagePageData>(`${base}/messages${pageParam ? `?before=${encodeURIComponent(pageParam)}` : ""}`),
     getNextPageParam: (last) => last.next_cursor,
     refetchInterval: 20_000, // WebSocket koparsa yedek
   });
@@ -270,9 +304,37 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
   const shown: (ChatMessage | PendingMessage)[] = [...messages, ...pending];
   const shownLastId = shown.at(-1)?.id;
   /** Seçilebilen mesajlar: sunucudaki kendi mesajlarım ve gönderilemeyen geçici mesajlar ("gönderiliyor" olanlar değil) */
-  const selectable = shown.filter((m) => ("status" in m ? m.status === "failed" : m.sender_id === meId)).map((m) => m.id);
+  const selectable = shown.filter((m) => ("status" in m ? m.status === "failed" : m.sender_id === meId && !isSystem(m))).map((m) => m.id);
 
-  const read = useMutation({ mutationFn: () => api(`conversations/${cid}/read`, { method: "POST" }), onSuccess: () => qc.invalidateQueries({ queryKey: ["messages-unread"] }) });
+  // Grup: üyeler (ad ve avatar için; ayrılanlar mesajdaki "sender" bilgisinden bulunur)
+  const members = useQuery({
+    queryKey: ["group-members", gid],
+    enabled: !!gid,
+    queryFn: () => api<GroupMember[]>(`groups/${gid}/members`),
+  });
+  const people = new Map<string, UserCard>();
+  for (const mm of members.data ?? []) people.set(mm.user.id, mm.user);
+  for (const m of messages) if (m.sender) people.set(m.sender.id, m.sender);
+  const nameOf = (id: string) => (id === meId ? t("you") : gid ? people.get(id)?.display_name ?? tg("someone") : otherName);
+
+  /** Gönderim/silme sonrası liste ve başlık bilgisini tazeler. */
+  const touchLists = () => {
+    if (gid) {
+      qc.invalidateQueries({ queryKey: ["groups"] });
+      qc.invalidateQueries({ queryKey: ["group", gid] });
+    } else {
+      qc.invalidateQueries({ queryKey: ["conversations"] });
+      qc.invalidateQueries({ queryKey: ["conversation", cid] });
+    }
+  };
+
+  const read = useMutation({
+    mutationFn: () => api(`${base}/read`, { method: "POST" }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["messages-unread"] });
+      if (gid) qc.invalidateQueries({ queryKey: ["groups", "list"] });
+    },
+  });
   useEffect(() => {
     if (cid && lastId && messages.at(-1)?.sender_id !== meId) read.mutate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -298,10 +360,10 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
   const send = useMutation({
     mutationFn: async (payload: Record<string, unknown>) => {
       if (!cid) {
-        const c = await api<Conversation>("conversations", { method: "POST", body: { username: other.username, ...payload } });
+        const c = await api<Conversation>("conversations", { method: "POST", body: { username: other!.username, ...payload } });
         return { created: c };
       }
-      const m = await api<ChatMessage>(`conversations/${cid}/messages`, { method: "POST", body: payload });
+      const m = await api<ChatMessage>(`${base}/messages`, { method: "POST", body: payload });
       return { message: m };
     },
     onSuccess: (r, payload) => {
@@ -316,13 +378,12 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
         return;
       }
       appendMessage(qc, cid!, r.message!);
-      qc.invalidateQueries({ queryKey: ["conversations"] });
-      qc.invalidateQueries({ queryKey: ["conversation", cid] });
+      touchLists();
     },
   });
   const act = useMutation({
     mutationFn: (action: "accept" | "decline" | "block") =>
-      action === "block" ? api(`users/${other.username}/block`, { method: "POST" }) : api(`conversations/${cid}/${action}`, { method: "POST" }),
+      action === "block" ? api(`users/${other!.username}/block`, { method: "POST" }) : api(`conversations/${cid}/${action}`, { method: "POST" }),
     onSuccess: (_d, action) => {
       qc.invalidateQueries({ queryKey: ["conversations"] });
       qc.invalidateQueries({ queryKey: ["messages-unread"] });
@@ -334,8 +395,8 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
   const react = useMutation({
     mutationFn: ({ m, emoji }: { m: ChatMessage; emoji: string | null }) =>
       emoji
-        ? api<Reaction[]>(`conversations/${cid}/messages/${m.id}/reaction`, { method: "PUT", body: { emoji } })
-        : api<Reaction[]>(`conversations/${cid}/messages/${m.id}/reaction`, { method: "DELETE" }),
+        ? api<Reaction[]>(`${base}/messages/${m.id}/reaction`, { method: "PUT", body: { emoji } })
+        : api<Reaction[]>(`${base}/messages/${m.id}/reaction`, { method: "DELETE" }),
     onSuccess: (list, { m }) => setMessageReactions(qc, cid!, m.id, list),
   });
 
@@ -375,9 +436,8 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
       },
       async () => {
         const extra = prepare ? await prepare() : {};
-        const m = await api<ChatMessage>(`conversations/${cid}/messages`, { method: "POST", body: { ...full, ...extra } });
-        qc.invalidateQueries({ queryKey: ["conversations"] });
-        qc.invalidateQueries({ queryKey: ["conversation", cid] });
+        const m = await api<ChatMessage>(`${base}/messages`, { method: "POST", body: { ...full, ...extra } });
+        touchLists();
         return m;
       },
       (e) => {
@@ -486,7 +546,7 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
     try {
       for (let i = 0; i < server.length; i += DELETE_BATCH) {
         const chunk = server.slice(i, i + DELETE_BATCH);
-        await api<{ ids: string[] }>(`conversations/${cid}/messages/delete`, { method: "POST", body: { ids: chunk } });
+        await api<{ ids: string[] }>(`${base}/messages/delete`, { method: "POST", body: { ids: chunk } });
         done.push(...chunk);
       }
     } catch (e) {
@@ -499,8 +559,7 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
         return next;
       });
       if (done.length) {
-        qc.invalidateQueries({ queryKey: ["conversations"] });
-        qc.invalidateQueries({ queryKey: ["conversation", cid] });
+        touchLists();
         qc.invalidateQueries({ queryKey: ["messages-unread"] });
       }
     }
@@ -562,7 +621,25 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
       </header>
       ) : (
       <header className="flex items-center gap-3 bg-surface px-3 py-2.5 sm:px-4">
-        <Link href="/messages" className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-surface-2 lg:hidden" aria-label={t("back")}><ArrowLeft className="h-5 w-5" strokeWidth={1.8} /></Link>
+        <Link href={gid ? "/messages?folder=groups" : "/messages"} className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-surface-2 lg:hidden" aria-label={t("back")}><ArrowLeft className="h-5 w-5" strokeWidth={1.8} /></Link>
+        {group ? (
+          <>
+            <Link href={`/messages/groups/${group.id}/info`} className="flex min-w-0 flex-1 items-center gap-3">
+              <GroupAvatar group={group} size={38} />
+              <span className="min-w-0">
+                <span className="flex items-center gap-1.5 font-semibold">
+                  <span className="truncate">{group.name}</span>
+                  {group.muted && <BellOff className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-label={tg("muted")} />}
+                </span>
+                <span className="block truncate text-xs text-ink-muted">{tg("member_count", { count: group.member_count })}</span>
+              </span>
+            </Link>
+            <Link href={`/messages/groups/${group.id}/info`} aria-label={tg("info")} className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-surface-2">
+              <Info className="h-5 w-5" />
+            </Link>
+          </>
+        ) : other ? (
+        <>
         <Link href={`/u/${other.username}`} className="flex min-w-0 flex-1 items-center gap-3">
           <Avatar name={other.display_name} url={other.avatar_url} size={38} />
           <span className="min-w-0">
@@ -583,6 +660,8 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
             )}
           </div>
         )}
+        </>
+        ) : null}
       </header>
       )}
 
@@ -594,21 +673,30 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
           if (el.scrollTop < 120 && q.hasNextPage && !q.isFetchingNextPage) q.fetchNextPage();
         }}>
         <div ref={content}>
-        {!cid && <p className="mx-auto mt-10 max-w-[44ch] text-center text-sm text-ink-muted">{t("new_hint", { name: other.display_name })}</p>}
+        {!cid && <p className="mx-auto mt-10 max-w-[44ch] text-center text-sm text-ink-muted">{t("new_hint", { name: otherName })}</p>}
         <div className="flex flex-col gap-2.5">
           {shown.map((m, i) => {
-            const showDay = i === 0 || new Date(shown[i - 1]!.created_at).toDateString() !== new Date(m.created_at).toDateString();
+            const prev = shown[i - 1];
+            const showDay = i === 0 || new Date(prev!.created_at).toDateString() !== new Date(m.created_at).toDateString();
             const status = "status" in m ? m.status : undefined;
+            // Grup: başkasının mesajında gönderen; art arda aynı kişiden gelenlerde ad/avatar yalnızca ilkinde
+            const sender = gid && !status && m.sender_id !== meId && !isSystem(m)
+              ? { user: m.sender ?? people.get(m.sender_id) ?? null, show: showDay || !prev || prev.sender_id !== m.sender_id || isSystem(prev) }
+              : undefined;
             return (
               <div key={m.id} className="flex flex-col gap-2.5">
                 {showDay && <p className="my-2 text-center text-[13px] font-semibold text-ink-muted">{dayLabel(m.created_at, locale)}</p>}
-                {status ? (
-                  <Bubble m={m} mine meId={meId} otherName={other.display_name} onJump={jumpTo}
+                {isSystem(m) ? (
+                  <p id={`m-${m.id}`} className={clsx("mx-auto max-w-[44ch] px-3 text-center text-[13px] text-ink-muted", selecting && "opacity-60")}>
+                    {systemText(m)}
+                  </p>
+                ) : status ? (
+                  <Bubble m={m} mine meId={meId} nameOf={nameOf} onJump={jumpTo}
                     status={status} error={"error" in m ? m.error : null}
                     onRetry={() => retryPending(qc, cid!, m.id)} onDiscard={() => discardPending(qc, cid!, m.id)}
                     selecting={selecting} select={canSelect(m.id)} />
                 ) : (
-                  <Bubble m={m} mine={m.sender_id === meId} meId={meId} otherName={other.display_name} onJump={jumpTo}
+                  <Bubble m={m} mine={m.sender_id === meId} meId={meId} nameOf={nameOf} sender={sender} onJump={jumpTo}
                     onMenu={cid && !selecting ? (msg, rect) => setMsgMenu({ m: msg, rect }) : undefined}
                     onReact={cid && !selecting ? toggleReaction : undefined}
                     selecting={selecting} select={canSelect(m.id)} />
@@ -621,14 +709,14 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
         </div>
       </div>
 
-      {conversation?.is_request_to_me && conversation.status === "request" ? (
+      {!gid && conversation?.is_request_to_me && conversation.status === "request" ? (
         <div className="mx-3 mb-3 rounded-card bg-surface px-4 py-4">
-          <p className="text-[15px]">{t("request_from", { name: other.display_name })}</p>
+          <p className="text-[15px]">{t("request_from", { name: otherName })}</p>
           <p className="mt-1 text-sm text-ink-muted">{t("request_hint")}</p>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button busy={act.isPending && act.variables === "accept"} onClick={() => act.mutate("accept")}>{t("accept")}</Button>
             <Button variant="secondary" onClick={() => act.mutate("decline")}>{t("decline")}</Button>
-            <Button variant="danger" onClick={() => window.confirm(t("block_confirm", { name: other.display_name })) && act.mutate("block")}>{t("block")}</Button>
+            <Button variant="danger" onClick={() => window.confirm(t("block_confirm", { name: otherName })) && act.mutate("block")}>{t("block")}</Button>
           </div>
         </div>
       ) : (
@@ -647,7 +735,7 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
           {replyTo && (
             <div className="mb-2 flex items-center gap-2 rounded-box border-l-[3px] border-accent bg-surface py-1.5 pl-3 pr-1">
               <span className="min-w-0 flex-1 text-[13px]">
-                <span className="block font-semibold">{replyTo.sender_id === meId ? t("replying_to_self") : t("replying_to", { name: other.display_name })}</span>
+                <span className="block font-semibold">{replyTo.sender_id === meId ? t("replying_to_self") : t("replying_to", { name: nameOf(replyTo.sender_id) })}</span>
                 <span className="block truncate text-ink-muted">{quoteText(quoteOf(replyTo))}</span>
               </span>
               <button type="button" onClick={() => setReplyTo(null)} aria-label={t("cancel_reply")} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-surface-2">
@@ -729,7 +817,9 @@ export function Thread({ conversation, other, meId, initialText = "" }: { conver
       <ConfirmDialog
         open={!!confirmDelete}
         title={confirmDelete && confirmDelete.length > 1 ? t("delete_confirm_many", { count: confirmDelete.length }) : t("delete_confirm_one")}
-        body={confirmDelete && confirmDelete.length > 1 ? t("delete_confirm_many_body", { name: other.display_name }) : t("delete_confirm_one_body", { name: other.display_name })}
+        body={gid
+          ? (confirmDelete && confirmDelete.length > 1 ? tg("delete_confirm_many_body") : tg("delete_confirm_one_body"))
+          : confirmDelete && confirmDelete.length > 1 ? t("delete_confirm_many_body", { name: otherName }) : t("delete_confirm_one_body", { name: otherName })}
         confirmLabel={t("delete")}
         cancelLabel={t("cancel")}
         onConfirm={() => confirmDelete && void deleteForEveryone(confirmDelete)}

@@ -98,36 +98,47 @@ export function ProfileImages({ me }: { me: Me }) {
 
 const PUSH_TYPES = ["new_follower", "photo_liked", "photo_published", "photo_rejected", "photo_comment", "comment_reply", "contest_new", "contest_deadline", "contest_results"] as const;
 
+const EMAIL_TYPES = ["contest_updated"] as const;
+
+type NotificationPrefs = { push: Record<string, boolean>; email?: Record<string, boolean> };
+
 export function NotificationSettingsForm() {
   const t = useTranslations("settings");
   const qc = useQueryClient();
   const key = ["notification-settings"];
-  const { data } = useQuery({ queryKey: key, queryFn: () => api<{ push: Record<string, boolean> }>("me/notification-settings") });
+  const { data } = useQuery({ queryKey: key, queryFn: () => api<NotificationPrefs>("me/notification-settings") });
   const save = useMutation({
-    mutationFn: (push: Record<string, boolean>) => api<{ push: Record<string, boolean> }>("me/notification-settings", { method: "PATCH", body: { push } }),
-    onMutate: (push) => qc.setQueryData(key, { push: { ...data?.push, ...push } }),
+    mutationFn: (patch: { push?: Record<string, boolean>; email?: Record<string, boolean> }) =>
+      api<NotificationPrefs>("me/notification-settings", { method: "PATCH", body: { push: patch.push ?? {}, email: patch.email ?? {} } }),
+    onMutate: (patch) =>
+      qc.setQueryData<NotificationPrefs>(key, (cur) => ({ push: { ...cur?.push, ...patch.push }, email: { ...cur?.email, ...patch.email } })),
     onSuccess: (res) => qc.setQueryData(key, res),
+    onError: () => qc.invalidateQueries({ queryKey: key }),
   });
   if (!data) return null;
+  const row = (label: string, checked: boolean, onChange: (v: boolean) => void) => (
+    <li key={label} className="flex items-center justify-between gap-6 py-3">
+      <span className="text-[15px]">{label}</span>
+      <label className="relative inline-flex shrink-0 cursor-pointer">
+        <input type="checkbox" className="peer sr-only" checked={checked} onChange={(e) => onChange(e.target.checked)} aria-label={label} />
+        <span className="h-7 w-12 rounded-full bg-line transition-colors peer-checked:bg-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent" />
+        <span className="absolute left-1 top-1 h-5 w-5 rounded-full bg-surface transition-transform peer-checked:translate-x-5" />
+      </label>
+    </li>
+  );
   return (
-    <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
-      {PUSH_TYPES.map((type) => (
-        <li key={type} className="flex items-center justify-between gap-6 py-3">
-          <span className="text-[15px]">{t(`push.${type}`)}</span>
-          <label className="relative inline-flex shrink-0 cursor-pointer">
-            <input
-              type="checkbox"
-              className="peer sr-only"
-              checked={!!data.push[type]}
-              onChange={(e) => save.mutate({ [type]: e.target.checked })}
-              aria-label={t(`push.${type}`)}
-            />
-            <span className="h-7 w-12 rounded-full bg-line transition-colors peer-checked:bg-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent" />
-            <span className="absolute left-1 top-1 h-5 w-5 rounded-full bg-surface transition-transform peer-checked:translate-x-5" />
-          </label>
-        </li>
-      ))}
-    </ul>
+    <div className="flex flex-col gap-6">
+      <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
+        {PUSH_TYPES.map((type) => row(t(`push.${type}`), !!data.push[type], (v) => save.mutate({ push: { [type]: v } })))}
+      </ul>
+      <div>
+        <h3 className="text-[15px] font-semibold">{t("email_title")}</h3>
+        <p className="mt-0.5 text-sm text-ink-muted">{t("email_lead")}</p>
+        <ul className="mt-2 divide-y divide-line overflow-hidden rounded-card bg-surface">
+          {EMAIL_TYPES.map((type) => row(t(`email.${type}`), data.email?.[type] ?? true, (v) => save.mutate({ email: { [type]: v } })))}
+        </ul>
+      </div>
+    </div>
   );
 }
 

@@ -3,9 +3,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { api } from "./api";
-import { appendMessage, removeMessages, setMessageReactions } from "./chat-cache";
+import { appendMessage, forgetGroup, isSystem, removeMessages, setMessageReactions } from "./chat-cache";
 import { useMe } from "./hooks";
-import type { ChatMessage, Reaction } from "./types";
+import type { ChatMessage, Group, Reaction } from "./types";
+
+/** Gruptan çıkarıldığımda ya da grup silindiğinde yayınlanan pencere olayı; mesajlar düzeni açık grubu kapatır ve uyarı gösterir. */
+export const GROUP_GONE_EVENT = "photomunity:group-gone";
+export type GroupGoneDetail = { groupId: string; reason: "removed" | "deleted" | "invite_cancelled" };
 
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/api/v1/ws";
 
@@ -40,6 +44,9 @@ export function RealtimeBridge() {
           qc.invalidateQueries({ queryKey: ["messages"] });
           qc.invalidateQueries({ queryKey: ["conversations"] });
           qc.invalidateQueries({ queryKey: ["messages-unread"] });
+          qc.invalidateQueries({ queryKey: ["groups"] });
+          qc.invalidateQueries({ queryKey: ["group"] });
+          qc.invalidateQueries({ queryKey: ["group-members"] });
         }
         attempt = 0;
         ping = setInterval(() => ws?.readyState === WebSocket.OPEN && ws.send("ping"), 25_000);
@@ -62,12 +69,67 @@ export function RealtimeBridge() {
           qc.invalidateQueries({ queryKey: ["messages-unread"] });
         } else if (e.type === "read") {
           qc.invalidateQueries({ queryKey: ["conversation", e.conversation_id] });
+        } else if (typeof e.type === "string" && e.type.startsWith("group_")) {
+          onGroupEvent(e);
         }
       };
       ws.onclose = () => {
         clearInterval(ping);
         schedule();
       };
+    }
+
+    /** Grup olayları: mesaj, tepki, silme, okundu, grup bilgisi, üyelik, davet, çıkarılma/silinme. */
+    function onGroupEvent(e: { type: string; group_id: string; [k: string]: unknown }) {
+      const gid = e.group_id;
+      const refreshLists = () => {
+        qc.invalidateQueries({ queryKey: ["groups"] });
+        qc.invalidateQueries({ queryKey: ["messages-unread"] });
+      };
+      switch (e.type) {
+        case "group_message": {
+          const m = e.message as ChatMessage;
+          appendMessage(qc, gid, m);
+          qc.invalidateQueries({ queryKey: ["group", gid] });
+          // Sistem mesajı üyeliği değiştirmiş olabilir (katıldı, ayrıldı, yönetici oldu…)
+          if (isSystem(m)) qc.invalidateQueries({ queryKey: ["group-members", gid] });
+          refreshLists();
+          break;
+        }
+        case "group_reaction":
+          setMessageReactions(qc, gid, e.message_id as string, e.reactions as Reaction[]);
+          break;
+        case "group_messages_deleted":
+          removeMessages(qc, gid, (e.ids ?? []) as string[]);
+          qc.invalidateQueries({ queryKey: ["group", gid] });
+          refreshLists();
+          break;
+        case "group_read":
+          qc.invalidateQueries({ queryKey: ["group-members", gid] });
+          break;
+        case "group_updated":
+          qc.setQueryData<Group>(["group", gid], (g) => (g ? { ...g, name: e.name as string, photo: (e.photo as Group["photo"]) ?? null } : g));
+          qc.invalidateQueries({ queryKey: ["groups"] });
+          break;
+        case "group_member":
+          qc.invalidateQueries({ queryKey: ["group-members", gid] });
+          qc.invalidateQueries({ queryKey: ["group", gid] });
+          refreshLists();
+          break;
+        case "group_invite":
+          refreshLists();
+          break;
+        case "group_invite_cancelled":
+        case "group_removed":
+        case "group_deleted": {
+          const reason = e.type === "group_removed" ? "removed" : e.type === "group_deleted" ? "deleted" : "invite_cancelled";
+          window.dispatchEvent(new CustomEvent<GroupGoneDetail>(GROUP_GONE_EVENT, { detail: { groupId: gid, reason } }));
+          // Açık grup ekranı önce kapanır; önbellek ardından temizlenir (açıkken silinirse 404 ile yeniden istenirdi)
+          setTimeout(() => forgetGroup(qc, gid), 1500);
+          refreshLists();
+          break;
+        }
+      }
     }
 
     function schedule() {

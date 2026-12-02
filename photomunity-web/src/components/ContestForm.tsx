@@ -1,9 +1,9 @@
 "use client";
 
 import clsx from "clsx";
-import { Plus, X } from "lucide-react";
+import { Lock, Plus, X } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { fromLocalInput, toLocalInput } from "@/lib/dates";
 import type { Contest } from "@/lib/types";
 import { Button, Notice, TextArea, TextField, Toggle } from "./ui";
@@ -32,11 +32,29 @@ function defaults(): ContestBody {
            judging_mode: "public", anonymous: true, min_votes: 5, prizes: [{ rank: 1, title: "" }, { rank: 2, title: "" }, { rank: 3, title: "" }] };
 }
 
-/** Yarışma oluşturma/düzenleme formu. `locked` iken yalnızca metin alanları düzenlenebilir (yayından sonra). */
-export function ContestForm({ initial, locked = false, busy, error, submitLabel, onSubmit }: {
-  initial?: Contest; locked?: boolean; busy: boolean; error: string | null; submitLabel: string; onSubmit: (b: ContestBody) => void;
+const DATE_KEYS = ["submission_deadline", "voting_end", "results_at"] as const;
+
+/**
+ * Yarışma oluşturma/düzenleme formu.
+ * `published`: yayından sonra başlık, açıklama, kurallar, ödüller ve henüz geçmemiş tarihler düzenlenir; değerlendirme yöntemi,
+ * anonimlik, güvenilirlik eşiği ve geçmiş tarihler kilitlidir. `readOnly`: yarışma bitti, hiçbir şey değişmez.
+ */
+export function ContestForm({ initial, published = false, readOnly = false, busy, error, submitLabel, footnote, onSubmit }: {
+  initial?: Contest; published?: boolean; readOnly?: boolean; busy: boolean; error: string | null; submitLabel: string;
+  /** Kaydet düğmesinin üstünde gösterilen not (ör. kaydedince katılımcılara bildirim gider) */
+  footnote?: React.ReactNode;
+  onSubmit: (b: ContestBody) => void;
 }) {
   const t = useTranslations("contestForm");
+  // Geçmiş tarih kilidi zamanla değişir: dakikada bir tazelenir
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!published) return;
+    const id = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, [published]);
+  const passed = (k: (typeof DATE_KEYS)[number]) => readOnly || (published && !!initial && new Date(initial[k]).getTime() <= now);
+  const locked = published || readOnly;
   const [f, setF] = useState<ContestBody>(() =>
     initial
       ? { title: initial.title, description: initial.description, rules: initial.rules ?? "", submission_deadline: initial.submission_deadline,
@@ -50,24 +68,37 @@ export function ContestForm({ initial, locked = false, busy, error, submitLabel,
   return (
     <form
       className="flex flex-col gap-10"
+      aria-readonly={readOnly || undefined}
       onSubmit={(e) => {
         e.preventDefault();
         onSubmit({ ...f, rules: f.rules || null, prizes: f.prizes.filter((p) => p.title.trim()).map((p, i) => ({ rank: i + 1, title: p.title.trim() })) });
       }}
     >
-      <fieldset className="flex flex-col gap-5">
+      <fieldset className="flex flex-col gap-5" disabled={readOnly}>
         <legend className="mb-4 text-lg font-semibold">{t("about")}</legend>
         <TextField label={t("title")} name="title" required minLength={3} maxLength={150} placeholder={t("title_placeholder")} value={f.title} onChange={(e) => set("title", e.target.value)} />
         <TextArea label={t("description")} name="description" required maxLength={5000} hint={t("description_hint")} value={f.description} onChange={(e) => set("description", e.target.value)} />
         <TextArea label={t("rules")} name="rules" maxLength={5000} hint={t("rules_hint")} value={f.rules ?? ""} onChange={(e) => set("rules", e.target.value)} />
       </fieldset>
 
-      <fieldset className="flex flex-col gap-5" disabled={locked}>
+      <fieldset className="flex flex-col gap-5" disabled={readOnly}>
         <legend className="mb-1 text-lg font-semibold">{t("dates")}</legend>
-        <p className="-mt-2 text-sm text-ink-muted">{locked ? t("locked_hint") : t("dates_hint")}</p>
+        <p className="-mt-2 text-sm text-ink-muted">{published ? t("dates_published_hint") : t("dates_hint")}</p>
         <div className="grid gap-5 sm:grid-cols-3">
-          {(["submission_deadline", "voting_end", "results_at"] as const).map((k) => (
-            <TextField key={k} label={t(k)} name={k} type="datetime-local" required value={toLocalInput(f[k])} onChange={(e) => set(k, fromLocalInput(e.target.value))} />
+          {DATE_KEYS.map((k) => (
+            <TextField
+              key={k}
+              label={t(k)}
+              name={k}
+              type="datetime-local"
+              required
+              disabled={passed(k)}
+              min={published && !passed(k) ? toLocalInput(new Date(now).toISOString()) : undefined}
+              hint={published && passed(k) && !readOnly ? t("date_passed") : undefined}
+              value={toLocalInput(f[k])}
+              onChange={(e) => set(k, fromLocalInput(e.target.value))}
+              className={clsx(passed(k) && "opacity-60")}
+            />
           ))}
         </div>
         {!order && <Notice tone="error">{t("dates_order")}</Notice>}
@@ -75,6 +106,11 @@ export function ContestForm({ initial, locked = false, busy, error, submitLabel,
 
       <fieldset className="flex flex-col gap-4" disabled={locked}>
         <legend className="mb-4 text-lg font-semibold">{t("judging")}</legend>
+        {locked && !readOnly && (
+          <p className="-mt-2 flex items-start gap-2 text-sm text-ink-muted">
+            <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /> {t("judging_locked")}
+          </p>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           {(["public", "jury"] as const).map((m) => (
             <label key={m} className={clsx("cursor-pointer border bg-surface px-4 py-4", f.judging_mode === m ? "border-ink" : "border-line", locked && "cursor-not-allowed opacity-60")}>
@@ -85,13 +121,13 @@ export function ContestForm({ initial, locked = false, busy, error, submitLabel,
           ))}
         </div>
         {f.judging_mode === "jury" && <p className="text-sm text-ink-muted">{t("jury_after")}</p>}
-        <Toggle checked={f.anonymous} onChange={(v) => !locked && set("anonymous", v)} label={t("anonymous")} hint={t("anonymous_hint")} />
+        <Toggle checked={f.anonymous} onChange={(v) => !locked && set("anonymous", v)} label={t("anonymous")} hint={t("anonymous_hint")} disabled={locked} />
         {f.judging_mode === "public" && (
           <TextField label={t("min_votes")} name="min_votes" type="number" min={0} max={100} hint={t("min_votes_hint")} value={String(f.min_votes)} onChange={(e) => set("min_votes", Number(e.target.value) || 0)} className="max-w-[260px]" />
         )}
       </fieldset>
 
-      <fieldset className="flex flex-col gap-3">
+      <fieldset className="flex flex-col gap-3" disabled={readOnly}>
         <legend className="mb-4 text-lg font-semibold">{t("prizes")}</legend>
         {f.prizes.map((p, i) => (
           <div key={i} className="flex items-center gap-3">
@@ -111,15 +147,16 @@ export function ContestForm({ initial, locked = false, busy, error, submitLabel,
             )}
           </div>
         ))}
-        {f.prizes.length < 10 && (
+        {f.prizes.length < 10 && !readOnly && (
           <Button type="button" variant="ghost" className="self-start" onClick={() => set("prizes", [...f.prizes, { rank: f.prizes.length + 1, title: "" }])}>
             <Plus className="h-4 w-4" /> {t("add_prize")}
           </Button>
         )}
       </fieldset>
 
+      {footnote}
       {error && <Notice tone="error">{error}</Notice>}
-      <Button type="submit" busy={busy} disabled={!order} className="h-12 self-start text-base">{submitLabel}</Button>
+      {!readOnly && <Button type="submit" busy={busy} disabled={!order} className="h-12 self-start text-base">{submitLabel}</Button>}
     </form>
   );
 }

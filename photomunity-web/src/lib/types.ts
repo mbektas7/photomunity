@@ -212,6 +212,8 @@ export type Entry = {
   disqualify_reason?: string | null;
   mine: boolean;
   exif?: Exif | null;
+  /** Katılım zamanı */
+  created_at?: string | null;
 };
 
 export type Contest = ContestCard & {
@@ -268,8 +270,16 @@ export type PhotoMapData = { clusters: MapCluster[]; photos: MapPhotoPoint[]; to
 
 export type ChatMessage = {
   id: string;
-  conversation_id: string;
+  /** Birebir sohbette dolu; grup mesajında null */
+  conversation_id: string | null;
+  /** Grup mesajında dolu */
+  group_id?: string | null;
+  kind?: "text" | "photo" | "image" | "gif" | "location" | "system";
   sender_id: string;
+  /** Yalnız grup mesajlarında gönderen kişi */
+  sender?: UserCard | null;
+  /** Grup sistem mesajı ("Ayşe gruba katıldı") */
+  system?: SystemEvent | null;
   body: string | null;
   photo: PhotoCard | null;
   location: Location | null;
@@ -296,6 +306,52 @@ export type Conversation = {
   other_last_read_at: string | null;
 };
 export type MessagePageData = { items: ChatMessage[]; next_cursor: string | null };
+
+export type SystemEvent = {
+  code: "created" | "joined" | "left" | "removed" | "renamed" | "photo_changed" | "photo_removed" | "promoted" | "demoted";
+  /** İşlemi yapan; otomatik yönetici devrinde null */
+  actor: UserCard | null;
+  /** removed / promoted / demoted için etkilenen kişi */
+  target: UserCard | null;
+  /** created / renamed için grup adı */
+  name: string | null;
+};
+
+export type GroupRole = "admin" | "member";
+
+export type Group = {
+  id: string;
+  name: string;
+  /** Kırpılmadan gösterilir */
+  photo: ImageVariant | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+  last_message_at: string;
+  my_role: GroupRole;
+  my_status: "active" | "invited";
+  muted: boolean;
+  invited_by: UserCard | null;
+  member_count: number;
+  invited_count: number;
+  members_preview: UserCard[];
+  last_message: ChatMessage | null;
+  unread: number;
+};
+
+export type InviteSkip = { username: string; code: "not_found" | "cannot_message" | "already_member" | "already_invited" | string };
+
+export type GroupMember = {
+  user: UserCard;
+  role: GroupRole;
+  status: "active" | "invited";
+  invited_by: string | null;
+  created_at: string;
+  joined_at: string | null;
+  last_read_at: string | null;
+};
+
+export type MessageUnread = { inbox: number; requests: number; groups?: number; group_invites?: number };
 
 // ---------- Faz 4 ----------
 export type BillingStatus = {

@@ -47,7 +47,20 @@ export function removeMessages(qc: QueryClient, cid: string, ids: string[]) {
 
 /** Gövdesi, fotoğrafı, görseli, GIF'i ve konumu olmayan mesaj moderasyonla kaldırılmıştır. */
 export function isRemoved(m: ChatMessage) {
+  if (isSystem(m)) return false;
   return !m.body && !m.photo && !m.image && !m.gif && !m.location;
+}
+
+/** Grup sistem mesajı ("Ayşe gruba katıldı"): tepki, cevap ve silme yok; ortada küçük metin olarak gösterilir. */
+export function isSystem(m: Pick<ChatMessage, "kind" | "system">) {
+  return m.kind === "system" || !!m.system;
+}
+
+/** Grup önbelleğini kaldırır (gruptan çıkarıldım, grup silindi): mesajlar ve geçici mesajlar dahil. */
+export function forgetGroup(qc: QueryClient, gid: string) {
+  qc.removeQueries({ queryKey: ["messages", gid] });
+  qc.removeQueries({ queryKey: ["group", gid] });
+  qc.removeQueries({ queryKey: ["group-members", gid] });
 }
 
 // ---------- Anında gönderim ----------

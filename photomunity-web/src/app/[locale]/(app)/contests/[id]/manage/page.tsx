@@ -2,17 +2,18 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Ban, ChevronLeft, Eye, Lock, Search, Trophy, X } from "lucide-react";
+import { Ban, Bell, ChevronLeft, ChevronRight, Eye, Lock, Search, Trophy, X } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { useParams, useSearchParams } from "next/navigation";
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Avatar } from "@/components/Avatar";
-import { RankBadge, FilterTabs, StageStepper, entryNumbers, relTime, smallImage } from "@/components/contest-ui";
+import { RankBadge, FilterTabs, StageStepper, entryNumbers, exifTiles, isTypingTarget, largestImage, relTime, smallImage } from "@/components/contest-ui";
 import { ContestForm, type ContestBody } from "@/components/ContestForm";
 import { HowItWorks } from "@/components/intro";
 import { Button, Notice, TextField, buttonClass } from "@/components/ui";
 import { Link } from "@/i18n/navigation";
 import { ApiError, api } from "@/lib/api";
+import { formatDateTime } from "@/lib/dates";
 import type { Contest, ContestSummary, Entry, Judge, ResultRow } from "@/lib/types";
 
 export default function ManageContestPage() {
@@ -21,6 +22,20 @@ export default function ManageContestPage() {
       <Manage />
     </Suspense>
   );
+}
+
+/**
+ * Yayındaki yarışmada gönderilecek alanlar: metinler, ödüller ve yalnızca değişen, henüz geçmemiş tarihler.
+ * Kilitli alanlar (yöntem, anonimlik, eşik) gönderilmez.
+ */
+function publishedPatch(c: Contest, b: ContestBody): Partial<ContestBody> {
+  const patch: Partial<ContestBody> = { title: b.title, description: b.description, rules: b.rules, prizes: b.prizes };
+  const now = Date.now();
+  for (const k of ["submission_deadline", "voting_end", "results_at"] as const) {
+    const old = new Date(c[k]).getTime();
+    if (old > now && new Date(b[k]).getTime() !== old) patch[k] = b[k];
+  }
+  return patch;
 }
 
 function errorText(e: unknown, fallback: string) {
@@ -42,6 +57,8 @@ function Manage() {
   const save = useMutation({
     mutationFn: (b: Partial<ContestBody>) => api<Contest>(`contests/${id}`, { method: "PATCH", body: b }),
     onSuccess: (c) => qc.setQueryData(["contest", id], c),
+    // Bir aşama bu arada geçtiyse (409 contest_phase_passed) güncel durum alınsın; form o tarihi kilitler
+    onError: () => qc.invalidateQueries({ queryKey: ["contest", id] }),
   });
   const publish = useMutation({
     mutationFn: () => api<Contest>(`contests/${id}/publish`, { method: "POST" }),
@@ -53,6 +70,7 @@ function Manage() {
   if (!c) return <div className="h-[60vh]" aria-busy />;
   if (c.my_role !== "admin") return <div className="mx-auto max-w-[680px] px-4 py-20"><Notice tone="error">{t("forbidden")}</Notice></div>;
   const draft = c.status === "draft";
+  const finished = c.status === "finished";
   const hasResults = c.status === "judging" || c.status === "closed" || c.status === "finished";
 
   return (
@@ -105,18 +123,27 @@ function Manage() {
 
         <section id="details" className="mt-5 scroll-mt-24 rounded-card bg-surface p-5 sm:p-6">
           <h2 className="text-heading">{t("details")}</h2>
-          {!draft && <p className="mt-1 max-w-[64ch] text-[14.5px] text-ink-muted">{t("details_locked")}</p>}
+          {!draft && <p className="mt-1 max-w-[64ch] text-[14.5px] text-ink-muted">{finished ? t("details_finished") : t("details_published")}</p>}
           <div className="mt-5">
             <ContestForm
               key={c.id + String(draft)}
               initial={c}
-              locked={!draft}
+              published={!draft}
+              readOnly={finished}
               busy={save.isPending}
               error={save.error ? errorText(save.error, t("error")) : null}
               submitLabel={tf("save")}
-              onSubmit={(b) => save.mutate(draft ? b : { title: b.title, description: b.description, rules: b.rules, ...(c.status === "open" ? { prizes: b.prizes } : {}) })}
+              footnote={!draft && !finished ? (
+                <p className="flex items-start gap-2 rounded-box bg-surface-2 px-4 py-3 text-[14.5px] text-ink-muted">
+                  <Bell className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> {t("edit_notifies")}
+                </p>
+              ) : null}
+              onSubmit={(b) => {
+                save.reset();
+                save.mutate(draft ? b : publishedPatch(c, b));
+              }}
             />
-            {save.isSuccess && <div className="mt-4"><Notice tone="success">{t("saved")}</Notice></div>}
+            {save.isSuccess && <div className="mt-4"><Notice tone="success">{draft ? t("saved") : t("saved_published")}</Notice></div>}
           </div>
         </section>
       </div>
@@ -167,7 +194,7 @@ function Dashboard({ c }: { c: Contest }) {
             loading={entries.isLoading}
             counts={preview.data ? counts : null}
             judgeTotal={accepted.length}
-            onDisqualify={(id, reason) => dq.mutate({ id, reason })}
+            onDisqualify={(id, reason) => dq.mutateAsync({ id, reason })}
           />
         )}
       </div>
@@ -259,14 +286,15 @@ function Entries({
   loading: boolean;
   counts: Map<string, number> | null;
   judgeTotal: number;
-  onDisqualify: (id: string, reason: string) => void;
+  onDisqualify: (id: string, reason: string) => Promise<unknown>;
 }) {
   const t = useTranslations("manage");
   const [filter, setFilter] = useState<Filter>("all");
+  /** Önizlemesi açık başvuru; `dq`: geçersiz sayma formu açık gelsin */
+  const [open, setOpen] = useState<{ id: string; dq: boolean } | null>(null);
   const [query, setQuery] = useState("");
   const numbers = useMemo(() => entryNumbers(list), [list]);
   const jury = c.judging_mode === "jury";
-  const hideNames = c.anonymous && c.status !== "finished";
   const showIncomplete = jury && counts !== null && judgeTotal > 0;
   const incomplete = (e: Entry) => !e.disqualified && (counts?.get(e.id) ?? 0) < judgeTotal;
   const dqCount = list.filter((e) => e.disqualified).length;
@@ -319,12 +347,15 @@ function Entries({
           return (
             <li key={e.id} className="group relative overflow-hidden rounded-photo bg-surface-2">
               <div className="print-placeholder relative h-[118px] w-full">
-                {th && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={th.url} alt={e.title ?? t("entry_n", { n: n ?? 0 })} loading="lazy" className="h-full w-full object-contain" />
-                )}
+                <button type="button" onClick={() => setOpen({ id: e.id, dq: false })} aria-label={t("preview_n", { n: n ?? 0 })}
+                  className="block h-full w-full cursor-zoom-in">
+                  {th && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={th.url} alt={e.title ?? t("entry_n", { n: n ?? 0 })} loading="lazy" className="h-full w-full object-contain" />
+                  )}
+                </button>
                 {e.disqualified && (
-                  <div title={e.disqualify_reason ?? undefined} className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-danger/40 px-2 text-center text-white">
+                  <div title={e.disqualify_reason ?? undefined} className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 bg-danger/40 px-2 text-center text-white">
                     <span className="inline-flex items-center gap-1.5 text-[12.5px] font-bold"><Ban className="h-4 w-4 shrink-0" aria-hidden /> {t("disqualified")}</span>
                     {e.disqualify_reason && <span className="line-clamp-2 text-[11.5px] font-medium opacity-90">{e.disqualify_reason}</span>}
                   </div>
@@ -334,10 +365,7 @@ function Entries({
                     type="button"
                     aria-label={t("disqualify_n", { n: n ?? 0 })}
                     title={t("disqualify")}
-                    onClick={() => {
-                      const reason = window.prompt(t("disqualify_reason"));
-                      if (reason?.trim()) onDisqualify(e.id, reason.trim());
-                    }}
+                    onClick={() => setOpen({ id: e.id, dq: true })}
                     className="scrim absolute right-1.5 top-1.5 inline-flex h-8 w-8 items-center justify-center rounded-full text-ink opacity-100 transition-opacity hover:text-danger focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100"
                   >
                     <Ban className="h-4 w-4" aria-hidden />
@@ -354,17 +382,231 @@ function Entries({
                   <span className="tnum font-medium text-ink-muted">{t("votes_count", { count })}</span>
                 ) : null}
               </div>
-              {!hideNames && e.user && <p className="-mt-1 truncate px-[9px] pb-[7px] text-[12px] text-ink-muted">{e.user.display_name}</p>}
+              {/* Organizatör katılımcıyı her zaman görür; anonimlik yalnızca jüri ve seçmenler içindir */}
+              {e.user && (
+                <Link href={`/u/${e.user.username}`} className="-mt-1 flex min-w-0 items-center gap-1.5 px-[9px] pb-[7px] text-[12px] text-ink-muted hover:text-ink">
+                  <Avatar name={e.user.display_name} url={e.user.avatar_url} size={18} />
+                  <span className="truncate">@{e.user.username}</span>
+                </Link>
+              )}
             </li>
           );
         })}
       </ul>
-      {hideNames && (
+      {c.anonymous && (
         <p className="mt-3 flex items-center gap-1.5 text-caption text-ink-muted">
           <Lock className="h-3.5 w-3.5" aria-hidden /> {t("anonymous_note")}
         </p>
       )}
+      {open && shown.some((e) => e.id === open.id) && (
+        <EntryPreview
+          c={c}
+          list={shown}
+          id={open.id}
+          startDq={open.dq}
+          numbers={numbers}
+          onNavigate={(id) => setOpen({ id, dq: false })}
+          onClose={() => setOpen(null)}
+          onDisqualify={onDisqualify}
+        />
+      )}
     </section>
+  );
+}
+
+/**
+ * Organizatörün başvuru önizlemesi: tam boy görsel (kırpılmadan), katılımcı, başlık, numara, gönderim zamanı, EXIF,
+ * geçersizlik durumu ve "Geçersiz say". Ok tuşlarıyla önceki/sonraki; Escape kapatır.
+ */
+function EntryPreview({ c, list, id, startDq, numbers, onNavigate, onClose, onDisqualify }: {
+  c: Contest;
+  list: Entry[];
+  id: string;
+  startDq: boolean;
+  numbers: Map<string, number>;
+  onNavigate: (id: string) => void;
+  onClose: () => void;
+  onDisqualify: (id: string, reason: string) => Promise<unknown>;
+}) {
+  const t = useTranslations("manage");
+  const tj = useTranslations("jury");
+  const locale = useLocale();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const i = list.findIndex((e) => e.id === id);
+  const e = list[i]!;
+  const prev = list[i - 1];
+  const next = list[i + 1];
+  const n = numbers.get(e.id) ?? 0;
+  const img = largestImage(e);
+  const tiles = exifTiles(e.exif, locale, { camera: tj("exif_camera"), lens: tj("exif_lens"), exposure: tj("exif_exposure"), iso: tj("exif_iso") });
+  const [dqOpen, setDqOpen] = useState(startDq);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const canDq = !e.disqualified && c.status !== "finished";
+
+  useEffect(() => {
+    if (!dialog.current?.open) dialog.current?.showModal();
+  }, []);
+
+  // Başvuru değişince form sıfırlanır
+  useEffect(() => {
+    setDqOpen(startDq);
+    setReason("");
+    setError(null);
+  }, [id, startDq]);
+
+  useEffect(() => {
+    const key = (ev: KeyboardEvent) => {
+      if (isTypingTarget(ev.target)) return;
+      if (ev.key === "ArrowLeft" && prev) { ev.preventDefault(); onNavigate(prev.id); }
+      if (ev.key === "ArrowRight" && next) { ev.preventDefault(); onNavigate(next.id); }
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [prev, next, onNavigate]);
+
+  async function submitDq() {
+    const r = reason.trim();
+    if (!r) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onDisqualify(e.id, r);
+      setDqOpen(false);
+      setReason("");
+    } catch (err) {
+      setError(errorText(err, t("error")));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialog}
+      onClose={onClose}
+      aria-labelledby="entry-preview-h"
+      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none bg-black/95 p-0 text-white backdrop:bg-black/80"
+    >
+      <div className="flex h-full flex-col lg:flex-row">
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div className="flex items-center gap-3 px-4 py-3">
+            <h2 id="entry-preview-h" className="tnum min-w-0 flex-1 truncate text-[16px] font-bold">
+              {t("entry_n", { n })}{e.title ? ` · ${e.title}` : ""}
+            </h2>
+            <span className="tnum text-[13px] text-white/60" aria-live="polite">{t("preview_position", { current: i + 1, total: list.length })}</span>
+            <button type="button" onClick={() => dialog.current?.close()} aria-label={t("close")}
+              className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/10 hover:bg-white/20">
+              <X className="h-5 w-5" aria-hidden />
+            </button>
+          </div>
+          <div className="relative flex min-h-0 flex-1 items-center justify-center px-3 pb-3 sm:px-16">
+            {img && (
+              // Tam boy, kırpılmadan
+              // eslint-disable-next-line @next/next/no-img-element
+              <img key={e.id} src={img.url} alt={e.title ?? t("entry_n", { n })} width={img.width} height={img.height}
+                className="block h-full max-h-full w-full max-w-full object-contain" />
+            )}
+            {prev && (
+              <button type="button" onClick={() => onNavigate(prev.id)} aria-label={tj("prev")}
+                className="absolute left-2 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 hover:bg-black/80 sm:left-3">
+                <ChevronLeft className="h-6 w-6" aria-hidden />
+              </button>
+            )}
+            {next && (
+              <button type="button" onClick={() => onNavigate(next.id)} aria-label={tj("next")}
+                className="absolute right-2 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 hover:bg-black/80 sm:right-3">
+                <ChevronRight className="h-6 w-6" aria-hidden />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <aside className="max-h-[42dvh] shrink-0 overflow-y-auto bg-[#14161b] px-5 py-4 lg:max-h-none lg:w-[340px] lg:py-6">
+          {e.user ? (
+            <Link href={`/u/${e.user.username}`} className="flex items-center gap-3 rounded-box hover:bg-white/5">
+              <Avatar name={e.user.display_name} url={e.user.avatar_url} size={44} />
+              <span className="min-w-0">
+                <span className="block truncate text-[15px] font-semibold">{e.user.display_name}</span>
+                <span className="block truncate text-[13px] text-white/60">@{e.user.username}</span>
+              </span>
+            </Link>
+          ) : (
+            <p className="text-[14px] text-white/60">{t("entrant_unknown")}</p>
+          )}
+          {c.anonymous && (
+            <p className="mt-2 flex items-center gap-1.5 text-[12.5px] text-white/55">
+              <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden /> {t("anonymous_note")}
+            </p>
+          )}
+
+          <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 text-[13.5px]">
+            <div>
+              <dt className="text-white/55">{t("entry_number")}</dt>
+              <dd className="tnum font-semibold">#{n}</dd>
+            </div>
+            {e.created_at && (
+              <div>
+                <dt className="text-white/55">{t("submitted_at")}</dt>
+                <dd className="font-semibold">{formatDateTime(e.created_at, locale)}</dd>
+              </div>
+            )}
+            {e.title && (
+              <div className="col-span-2">
+                <dt className="text-white/55">{t("entry_title")}</dt>
+                <dd className="font-semibold">{e.title}</dd>
+              </div>
+            )}
+            {tiles.map((tile) => (
+              <div key={tile.label}>
+                <dt className="text-white/55">{tile.label}</dt>
+                <dd className="font-semibold">{tile.value}</dd>
+              </div>
+            ))}
+            {img && (
+              <div>
+                <dt className="text-white/55">{t("dimensions")}</dt>
+                <dd className="tnum font-semibold">{img.width} × {img.height}</dd>
+              </div>
+            )}
+          </dl>
+          {!tiles.length && <p className="mt-3 text-[13px] text-white/55">{t("no_exif")}</p>}
+
+          <div className="mt-6 border-t border-white/10 pt-4">
+            {e.disqualified ? (
+              <div className="rounded-box bg-danger/20 px-3.5 py-3">
+                <p className="flex items-center gap-1.5 font-semibold"><Ban className="h-4 w-4" aria-hidden /> {t("disqualified")}</p>
+                {e.disqualify_reason && <p className="mt-1 text-[13.5px] text-white/80">{e.disqualify_reason}</p>}
+              </div>
+            ) : canDq ? (
+              dqOpen ? (
+                <form className="flex flex-col gap-2" onSubmit={(ev) => { ev.preventDefault(); void submitDq(); }}>
+                  <label htmlFor="dq-reason" className="text-[14px] font-semibold">{t("disqualify_reason")}</label>
+                  <textarea id="dq-reason" value={reason} onChange={(ev) => setReason(ev.target.value)} required maxLength={300} rows={3} autoFocus
+                    className="rounded-box border border-white/20 bg-white/5 px-3 py-2 text-[14.5px] text-white outline-none focus:border-white/60" />
+                  {error && <p role="alert" className="text-[13px] text-red-300">{error}</p>}
+                  <div className="flex gap-2">
+                    <button type="submit" disabled={!reason.trim() || busy} aria-busy={busy}
+                      className="inline-flex h-10 items-center gap-1.5 rounded-pill bg-danger px-4 text-[14px] font-semibold text-white disabled:opacity-50">
+                      <Ban className="h-4 w-4" aria-hidden /> {t("disqualify")}
+                    </button>
+                    <button type="button" onClick={() => setDqOpen(false)} className="inline-flex h-10 items-center rounded-pill px-4 text-[14px] font-semibold text-white/80 hover:bg-white/10">
+                      {t("cancel")}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <button type="button" onClick={() => setDqOpen(true)}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-pill border border-white/25 px-4 text-[14px] font-semibold hover:bg-white/10">
+                  <Ban className="h-4 w-4" aria-hidden /> {t("disqualify")}
+                </button>
+              )
+            ) : null}
+          </div>
+        </aside>
+      </div>
+    </dialog>
   );
 }
 

@@ -13,9 +13,20 @@ import { useLoadMore, useMe } from "@/lib/hooks";
 import { relativeTime } from "@/lib/relative-time";
 import type { AppNotification, NotificationPage } from "@/lib/types";
 
+const CHANGE_FIELDS = ["title", "description", "rules", "submission_deadline", "voting_end", "results_at", "prizes"] as const;
+
+/** contest_updated bildiriminde değişen alanlar (data.changed). */
+function changedFields(n: AppNotification) {
+  const raw = (n.data as unknown as { changed?: unknown }).changed;
+  return Array.isArray(raw) ? raw.filter((f): f is (typeof CHANGE_FIELDS)[number] => (CHANGE_FIELDS as readonly string[]).includes(f)) : [];
+}
+
 function target(n: AppNotification) {
   // Mesaj isteği: istekler klasöründeki sohbete gider
   if (n.type === "message_request" && n.data.conversation_id) return `/messages/${n.data.conversation_id}?folder=requests`;
+  // Grup daveti: bekleyen davetlerin listelendiği "Gruplar" sekmesi (kabul edilince grup açılır)
+  if (n.type === "group_invite") return "/messages?folder=groups";
+  if (n.type === "new_group_message" && n.data.group_id) return `/messages/groups/${n.data.group_id}`;
   // Yönetim duyurusu kendi uygulama içi yolunu taşır
   if (typeof n.data.link === "string" && n.data.link.startsWith("/")) return n.data.link;
   // Revizyon 7: tema, eleştiri, etkinlik ve çekim planı bildirimleri
@@ -86,6 +97,11 @@ export default function NotificationsPage() {
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block text-[15px] leading-snug">{n.text}</span>
+                {n.type === "contest_updated" && changedFields(n).length > 0 && (
+                  <span className="mt-0.5 block text-[14px] text-ink-muted">
+                    {t("changed", { fields: changedFields(n).map((f) => t(`field_${f}`)).join(", ") })}
+                  </span>
+                )}
                 {n.type === "message_request" && n.data.preview && (
                   <span className="mt-0.5 block truncate text-[14px] text-ink-muted">“{n.data.preview}”</span>
                 )}

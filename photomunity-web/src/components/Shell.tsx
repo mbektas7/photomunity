@@ -21,7 +21,7 @@ import { authAction } from "@/lib/api";
 import { useMe } from "@/lib/hooks";
 import { Avatar } from "./Avatar";
 import { BrandLogo } from "./Logo";
-import { MessagesLink, useMessageUnread } from "./messages";
+import { MessagesLink, unreadTotal, useMessageUnread } from "./messages";
 import { NotificationBell, useNotificationUnread } from "./NotificationBell";
 import { buttonClass } from "./ui";
 
@@ -199,7 +199,7 @@ export function Sidebar() {
     { href: "/communities", label: t("communities"), icon: UsersRound },
     { href: "/contests", label: t("contests"), icon: Trophy },
     { href: "/map", label: t("map"), icon: MapIcon },
-    { href: "/messages", label: t("messages"), icon: MessageCircle, badge: (msg.data?.inbox ?? 0) + (msg.data?.requests ?? 0) },
+    { href: "/messages", label: t("messages"), icon: MessageCircle, badge: unreadTotal(msg.data) },
     { href: "/notifications", label: t("notifications"), icon: Bell, badge: notif.data?.count ?? 0 },
     { href: "/guide", label: t("guide"), icon: BookOpen },
   ];
