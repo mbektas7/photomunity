@@ -165,3 +165,50 @@ export function visiblePending(server: ChatMessage[], pending: PendingMessage[])
     return false;
   });
 }
+
+// ---------- Düzenleme ----------
+
+/** Gönderildikten sonra mesajın düzenlenebildiği süre (sunucu da denetler). */
+export const EDIT_WINDOW_MS = 15 * 60_000;
+
+/** Kendi, metni olan, sistem/arama kaydı olmayan, silinmemiş, sunucudaki ve süresi geçmemiş mesaj düzenlenebilir. */
+export function canEdit(m: ChatMessage, meId: string, now = Date.now()) {
+  if ("status" in m || m.id.startsWith("tmp-")) return false;
+  if (m.sender_id !== meId || isSystem(m) || isRemoved(m) || !m.body) return false;
+  return now - new Date(m.created_at).getTime() < EDIT_WINDOW_MS;
+}
+
+type Listed = { last_message: ChatMessage | null };
+
+/**
+ * Düzenlenen mesajı önbellekte yerinde değiştirir (sıra korunur); ona verilen cevaplardaki alıntı önizlemesi,
+ * gönderilmeyi bekleyen cevaplar ve son mesajsa sohbet/grup listesindeki önizleme de güncellenir.
+ * Hem kendi düzenleme isteğimizde (iyimser ve yanıt) hem de WebSocket "message_edited" olayında kullanılır.
+ */
+export function replaceMessage(qc: QueryClient, cid: string, m: ChatMessage) {
+  const preview = (m.body ?? "").slice(0, 140) || null;
+  const quote = <T extends ChatMessage>(x: T): T =>
+    x.reply_to && x.reply_to.id === m.id && x.reply_to.kind !== "deleted" ? { ...x, reply_to: { ...x.reply_to, preview } } : x;
+  qc.setQueryData<InfiniteData<MessagePageData>>(["messages", cid], (data) => {
+    if (!data) return data;
+    return {
+      ...data,
+      // Tepkiler ayrı olayla güncellenir; yanıttaki liste daha eskiyse önbellektekini koru
+      pages: data.pages.map((p) => ({ ...p, items: p.items.map((x) => (x.id === m.id ? { ...m, reactions: m.reactions ?? x.reactions } : quote(x))) })),
+    };
+  });
+  qc.setQueryData<PendingMessage[]>(pendingKey(cid), (list) => list?.map(quote));
+  const patch = <T extends Listed>(x: T): T => (x.last_message?.id === m.id ? { ...x, last_message: { ...x.last_message, ...m } } : x);
+  const patchAny = (d: unknown) => (Array.isArray(d) ? d.map((x) => (x && typeof x === "object" && "last_message" in x ? patch(x as Listed) : x)) : d && typeof d === "object" && "last_message" in d ? patch(d as Listed) : d);
+  for (const key of [["conversations"], ["conversation", cid], ["groups"], ["group", cid]]) qc.setQueriesData({ queryKey: key }, patchAny);
+}
+
+/** Önbellekteki mesajı kimliğiyle bulur (düzenleme hatasında geri almak için). */
+export function findMessage(qc: QueryClient, cid: string, mid: string) {
+  const data = qc.getQueryData<InfiniteData<MessagePageData>>(["messages", cid]);
+  for (const p of data?.pages ?? []) {
+    const hit = p.items.find((x) => x.id === mid);
+    if (hit) return hit;
+  }
+  return undefined;
+}

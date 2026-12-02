@@ -2,14 +2,15 @@
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { AlertCircle, Aperture, ArrowLeft, BellOff, Clock3, Images, Info, LocateFixed, MapPin, MoreHorizontal, Plus, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
+import { AlertCircle, Aperture, ArrowLeft, BellOff, Check, Clock3, Images, Info, LocateFixed, MapPin, MoreHorizontal, Pencil, Plus, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useRouter } from "@/i18n/navigation";
 import { ApiError, api, uploadToStorage } from "@/lib/api";
 import { emoticonOnSend, emoticonOnType } from "@/lib/emoticons";
 import {
-  type PendingMessage, appendMessage, discardPending, isRemoved, isSystem, pendingKey, removeMessages, retryPending, sendOptimistic, setMessageReactions, visiblePending,
+  type PendingMessage, appendMessage, canEdit, discardPending, findMessage, isRemoved, isSystem, pendingKey, removeMessages, replaceMessage, retryPending, sendOptimistic,
+  setMessageReactions, visiblePending,
 } from "@/lib/chat-cache";
 import type { ChatMessage, Conversation, Gif, Group, GroupMember, MessagePageData, MessageQuote, Reaction, UserCard } from "@/lib/types";
 import { Avatar } from "./Avatar";
@@ -96,6 +97,9 @@ function Bubble({ m, mine, meId, nameOf, sender, onMenu, onReact, onJump, status
   const locale = useLocale();
   const quoteText = useQuoteText();
   const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(new Date(m.created_at));
+  const editedAt = m.edited_at && !isRemoved(m)
+    ? new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(m.edited_at))
+    : null;
   const img = m.photo?.images.feed ?? m.photo?.images.thumb;
   const removed = isRemoved(m);
   const body = useRef<HTMLDivElement>(null);
@@ -207,7 +211,15 @@ function Bubble({ m, mine, meId, nameOf, sender, onMenu, onReact, onJump, status
             {error && <span className="max-w-[36ch] text-right text-[11.5px] text-ink-muted">{error}</span>}
           </span>
         ) : (
-          <span className="tnum px-1 text-[11px] text-ink-muted">{time}</span>
+          <span className="tnum px-1 text-[11px] text-ink-muted">
+            {time}
+            {editedAt && (
+              <>
+                <span aria-hidden> · </span>
+                <span title={t("edited_at", { time: editedAt })}>{t("edited")}</span>
+              </>
+            )}
+          </span>
         )}
       </div>
       {onMenu && !removed && (
@@ -277,7 +289,15 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
   const [plus, setPlus] = useState(false);
   const [gifs, setGifs] = useState(false);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
-  const [msgMenu, setMsgMenu] = useState<{ m: ChatMessage; rect: DOMRect } | null>(null);
+  const [msgMenu, setMsgMenu] = useState<{ m: ChatMessage; rect: DOMRect; editable: boolean } | null>(null);
+  /** Düzenlenen mesaj; düzenleme bitince yazma alanına geri konacak taslak (metin ve cevap) */
+  const [editing, setEditing] = useState<ChatMessage | null>(null);
+  const draftBeforeEdit = useRef<{ text: string; replyTo: ChatMessage | null }>({ text: "", replyTo: null });
+  /** Yazma alanının güncel hali (düzenleme isteği bittiğinde eski kapanıştan değil buradan okunur) */
+  const composer = useRef({ text, replyTo, editing });
+  useEffect(() => {
+    composer.current = { text, replyTo, editing };
+  });
   const [reporting, setReporting] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -486,7 +506,87 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
     );
   }
 
+  /** Mesajı düzenleme moduna geçer: o anki taslak saklanır, yazma alanına mesajın metni konur. */
+  function startEdit(m: ChatMessage) {
+    const cur = composer.current;
+    if (!cur.editing) draftBeforeEdit.current = { text: cur.text, replyTo: cur.replyTo };
+    setEditing(m);
+    setReplyTo(null);
+    setPlus(false);
+    setGifs(false);
+    setComposeError(null);
+    const body = m.body ?? "";
+    caretAfter.current = body.length;
+    setText(body);
+    requestAnimationFrame(() => textInput.current?.focus());
+  }
+
+  /** Düzenlemeden çıkar; önceki taslak geri gelir. */
+  function cancelEdit() {
+    const d = draftBeforeEdit.current;
+    draftBeforeEdit.current = { text: "", replyTo: null };
+    composer.current = { ...d, editing: null };
+    setEditing(null);
+    setComposeError(null);
+    caretAfter.current = d.text.length;
+    setText(d.text);
+    setReplyTo(d.replyTo);
+  }
+
+  /**
+   * Düzenlemeyi kaydeder: önbellekte anında (iyimser) değişir, istek arka planda gider. Hata olursa mesaj eski haline döner;
+   * küfür ya da boş metin hatasında düzenleme yazılan metinle yeniden açılır, diğerlerinde uyarı gösterilir.
+   */
+  function submitEdit(m: ChatMessage) {
+    if (!cid) return;
+    const body = emoticonOnSend(text.trim());
+    const hasAttachment = !!(m.photo || m.image || m.gif || m.location);
+    if (!body && !hasAttachment) {
+      setComposeError(t("edit_empty"));
+      return;
+    }
+    cancelEdit();
+    if (body === (m.body ?? "")) return; // değişiklik yok
+    const original = findMessage(qc, cid, m.id) ?? m;
+    replaceMessage(qc, cid, { ...original, body: body || null, edited_at: new Date().toISOString() });
+    api<ChatMessage>(`${base}/messages/${m.id}`, { method: "PATCH", body: { body } })
+      .then((out) => replaceMessage(qc, cid, out))
+      .catch((e: unknown) => {
+        const current = findMessage(qc, cid, m.id);
+        if (current) replaceMessage(qc, cid, original);
+        const msg = e instanceof ApiError && e.message ? e.message : t("edit_failed");
+        if (current && !composer.current.editing && e instanceof ApiError && (e.code === "message_profanity" || e.code === "empty_message")) {
+          // Yazılan metin kaybolmasın: düzenleme yeniden açılır (o sırada yazılan taslak saklanır)
+          startEdit(original);
+          caretAfter.current = body.length;
+          setText(body);
+          setComposeError(msg);
+        } else {
+          setToast(msg);
+        }
+      });
+  }
+
+  /** Boş yazma alanında ↑: son düzenlenebilir mesajımı düzenle (Slack gibi). */
+  function editLast() {
+    const now = Date.now();
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i]!;
+      if (m.sender_id !== meId) continue;
+      if (canEdit(m, meId, now)) {
+        startEdit(m);
+        return true;
+      }
+      if (!isSystem(m)) return false; // en son kendi mesajım düzenlenemiyorsa daha eskisine geçilmez
+    }
+    return false;
+  }
+
   function submit() {
+    if (editing) {
+      submitEdit(editing);
+      return;
+    }
     const body = emoticonOnSend(text.trim());
     if (!body) return;
     setComposeError(null);
@@ -628,6 +728,7 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
     if (!loadedIds) return;
     if (replyTo && !loadedIds.has(replyTo.id)) setReplyTo(null);
     if (msgMenu && !loadedIds.has(msgMenu.m.id)) setMsgMenu(null);
+    if (editing && !loadedIds.has(editing.id)) cancelEdit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q.data, hiding]);
 
@@ -645,6 +746,8 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
   const pendingMine = conversation?.status === "request" && !conversation.is_request_to_me;
   /** Yazma alanı görünür mü (gelen mesaj isteğinde yok): sürükle-bırak yalnızca o zaman */
   const canCompose = !!gid || !(conversation?.is_request_to_me && conversation.status === "request");
+  /** Görsel bırakma/yapıştırma: düzenlerken kapalı */
+  const canDropImages = canCompose && !editing;
   const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
   const selectedIds = selectable.filter((id) => selected.has(id));
   const canSelect = (id: string) =>
@@ -653,13 +756,13 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
   return (
     <div className="relative flex h-full flex-col"
       onDragEnter={(e) => {
-        if (!canCompose || selecting || !hasFiles(e)) return;
+        if (!canDropImages || selecting || !hasFiles(e)) return;
         e.preventDefault();
         dragDepth.current += 1;
         setDragging(true);
       }}
       onDragOver={(e) => {
-        if (!canCompose || selecting || !hasFiles(e)) return;
+        if (!canDropImages || selecting || !hasFiles(e)) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = "copy";
       }}
@@ -670,7 +773,7 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
       onDrop={(e) => {
         dragDepth.current = 0;
         setDragging(false);
-        if (!canCompose || selecting || !hasFiles(e)) return;
+        if (!canDropImages || selecting || !hasFiles(e)) return;
         e.preventDefault();
         const { files, unsupported } = imageFiles(e.dataTransfer);
         sendImages(files, unsupported);
@@ -776,7 +879,7 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
                     selecting={selecting} select={canSelect(m.id)} />
                 ) : (
                   <Bubble m={m} mine={m.sender_id === meId} meId={meId} nameOf={nameOf} sender={sender} onJump={jumpTo}
-                    onMenu={cid && !selecting ? (msg, rect) => setMsgMenu({ m: msg, rect }) : undefined}
+                    onMenu={cid && !selecting ? (msg, rect) => setMsgMenu({ m: msg, rect, editable: canEdit(msg, meId) }) : undefined}
                     onReact={cid && !selecting ? toggleReaction : undefined}
                     selecting={selecting} select={canSelect(m.id)} />
                 )}
@@ -811,7 +914,19 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
               </Notice>
             </div>
           )}
-          {replyTo && (
+          {editing && (
+            <div className="mb-2 flex items-center gap-2 rounded-box border-l-[3px] border-accent bg-surface py-1.5 pl-3 pr-1">
+              <Pencil className="h-4 w-4 shrink-0 text-accent-text" strokeWidth={2} aria-hidden />
+              <span className="min-w-0 flex-1 text-[13px]">
+                <span className="block font-semibold">{t("editing_title")}</span>
+                <span className="block truncate text-ink-muted">{quoteText(quoteOf(editing))}</span>
+              </span>
+              <button type="button" onClick={() => { cancelEdit(); textInput.current?.focus(); }} aria-label={t("cancel_edit")} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-surface-2">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+          {replyTo && !editing && (
             <div className="mb-2 flex items-center gap-2 rounded-box border-l-[3px] border-accent bg-surface py-1.5 pl-3 pr-1">
               <span className="min-w-0 flex-1 text-[13px]">
                 <span className="block font-semibold">{replyTo.sender_id === meId ? t("replying_to_self") : t("replying_to", { name: nameOf(replyTo.sender_id) })}</span>
@@ -825,8 +940,8 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
           {uploading && <p className="mb-2 text-xs text-ink-muted" aria-live="polite">{t("uploading")}</p>}
           <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); submit(); }}>
             <div ref={plusRef} className="relative shrink-0">
-              <button type="button" onClick={() => setPlus((x) => !x)} aria-label={t("attach")} aria-expanded={plus}
-                className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-surface text-ink hover:bg-surface-2">
+              <button type="button" onClick={() => setPlus((x) => !x)} aria-label={t("attach")} aria-expanded={plus} disabled={!!editing}
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-surface text-ink hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40">
                 <Plus className={clsx("h-5 w-5 transition-transform", plus && "rotate-45")} />
               </button>
               {plus && (
@@ -852,8 +967,8 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
                 </div>
               )}
             </div>
-            <button type="button" onClick={() => setGifs((x) => !x)} aria-label={t("gif_button")} aria-expanded={gifs}
-              className={clsx("inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-surface-2", gifs ? "bg-accent-tint text-accent-text" : "bg-surface text-ink")}>
+            <button type="button" onClick={() => setGifs((x) => !x)} aria-label={t("gif_button")} aria-expanded={gifs} disabled={!!editing}
+              className={clsx("inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40", gifs ? "bg-accent-tint text-accent-text" : "bg-surface text-ink")}>
               <Smile className="h-5 w-5" />
             </button>
             <input ref={fileInput} type="file" accept={IMAGE_TYPES} className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => sendImage(e.target.files?.[0])} />
@@ -869,6 +984,7 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
                 setComposeError(null);
               }}
               onPaste={(e) => {
+                if (editing) return; // düzenlerken görsel eklenmez; metin olduğu gibi yapıştırılır
                 const { files, unsupported } = imageFiles(e.clipboardData);
                 if (!files.length && !unsupported) return; // düz metin yapıştırma olduğu gibi
                 e.preventDefault();
@@ -883,16 +999,25 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
                 }
                 sendImages(files, unsupported);
               }}
-              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); }
+                else if (e.key === "Escape" && editing) { e.preventDefault(); e.stopPropagation(); cancelEdit(); }
+                else if (e.key === "ArrowUp" && !editing && !text && cid && !selecting && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && editLast()) e.preventDefault();
+              }}
               rows={1}
               maxLength={4000}
               placeholder={t("placeholder")}
-              aria-label={t("placeholder")}
+              aria-label={editing ? t("editing_title") : t("placeholder")}
+              aria-describedby={editing ? "edit-hint" : undefined}
               className="max-h-40 min-h-11 flex-1 resize-none rounded-[22px] border border-transparent bg-surface px-4 py-2.5 text-[15px] leading-snug outline-none [field-sizing:content] focus:border-accent"
             />
-            <button type="submit" disabled={!text.trim() || (!cid && send.isPending)} aria-label={t("send")}
+            {editing && <span id="edit-hint" className="sr-only">{t("edit_hint")}</span>}
+            <button type="submit"
+              disabled={editing ? !text.trim() && !(editing.photo || editing.image || editing.gif || editing.location) : !text.trim() || (!cid && send.isPending)}
+              aria-label={editing ? t("save_edit") : t("send")}
               className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink transition-opacity disabled:opacity-40">
-              <SendHorizontal className="h-[18px] w-[18px]" />
+              {editing ? <Check className="h-5 w-5" strokeWidth={2.4} /> : <SendHorizontal className="h-[18px] w-[18px]" />}
             </button>
           </form>
         </div>
@@ -908,6 +1033,7 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
             { label: t("reply"), onClick: () => { setReplyTo(msgMenu.m); textInput.current?.focus(); } },
             ...(msgMenu.m.body ? [{ label: t("copy"), onClick: () => void navigator.clipboard?.writeText(msgMenu.m.body!) }] : []),
             ...(msgMenu.m.sender_id !== meId ? [{ label: t("report"), danger: true, onClick: () => setReporting(msgMenu.m.id) }] : []),
+            ...(msgMenu.editable ? [{ label: t("edit"), onClick: () => startEdit(msgMenu.m) }] : []),
             ...(msgMenu.m.sender_id === meId ? [
               { label: t("select"), onClick: () => startSelection(msgMenu.m.id) },
               { label: t("delete"), danger: true, onClick: () => setConfirmDelete([msgMenu.m.id]) },

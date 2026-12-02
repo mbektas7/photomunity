@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { api } from "./api";
-import { appendMessage, forgetGroup, isSystem, removeMessages, setMessageReactions } from "./chat-cache";
+import { appendMessage, forgetGroup, isSystem, removeMessages, replaceMessage, setMessageReactions } from "./chat-cache";
 import { useMe } from "./hooks";
 import type { CallOut, ChatMessage, Group, Reaction } from "./types";
 
@@ -67,6 +67,9 @@ export function RealtimeBridge() {
           qc.invalidateQueries({ queryKey: ["messages-unread"] });
         } else if (e.type === "reaction") {
           setMessageReactions(qc, e.conversation_id, e.message_id, e.reactions as Reaction[]);
+        } else if (e.type === "message_edited" && e.message) {
+          // Mesaj düzenlendi (karşı taraf ya da başka cihazım): yerinde değiştir; son mesajsa liste önizlemesi de güncellenir
+          replaceMessage(qc, e.conversation_id, e.message as ChatMessage);
         } else if (e.type === "messages_deleted") {
           // Karşı taraf (ya da başka cihazım) mesajları herkesten sildi
           removeMessages(qc, e.conversation_id, (e.ids ?? []) as string[]);
@@ -106,6 +109,9 @@ export function RealtimeBridge() {
         }
         case "group_reaction":
           setMessageReactions(qc, gid, e.message_id as string, e.reactions as Reaction[]);
+          break;
+        case "group_message_edited":
+          if (e.message) replaceMessage(qc, gid, e.message as ChatMessage);
           break;
         case "group_messages_deleted":
           removeMessages(qc, gid, (e.ids ?? []) as string[]);

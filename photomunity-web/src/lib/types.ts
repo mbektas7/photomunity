@@ -286,6 +286,8 @@ export type ChatMessage = {
   photo: PhotoCard | null;
   location: Location | null;
   created_at: string;
+  /** Doluysa mesaj düzenlenmiştir ("düzenlendi") */
+  edited_at?: string | null;
   reply_to: MessageQuote | null;
   /** Galeriden gönderilen görsel; yalnızca bu sohbette görünür */
   image: ImageVariant | null;
