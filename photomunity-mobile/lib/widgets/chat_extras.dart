@@ -345,17 +345,25 @@ Future<String?> showAttachSheet(BuildContext context) {
 /// Kameradan ya da galeriden seçilen görseli depoya yükler; mesajda kullanılacak anahtarı döner.
 /// Kırpılmaz; telefonda uzun kenar 2048 px'e küçültülür (sunucu da aynı sınırı uygular).
 Future<String?> pickAndUploadChatImage(WidgetRef ref, ImageSource source) async {
-  final picked = await ImagePicker().pickImage(
-    source: source,
-    maxWidth: 2048,
-    maxHeight: 2048,
-    imageQuality: 88,
-  );
+  final picked = await pickChatImage(source);
   if (picked == null) return null;
+  return uploadMyImage(ref, picked, 'message');
+}
+
+/// Telefondan görsel seçer (kırpılmaz; uzun kenar en çok 2048 px).
+Future<XFile?> pickChatImage(ImageSource source) => ImagePicker().pickImage(
+  source: source,
+  maxWidth: 2048,
+  maxHeight: 2048,
+  imageQuality: 88,
+);
+
+/// `/me/images/upload-url` ile yükler ve depolama anahtarını döner. [kind]: message | group.
+Future<String?> uploadMyImage(WidgetRef ref, XFile picked, String kind) async {
   final api = ref.read(apiProvider);
   final size = await picked.length();
   final slot = await api.post<Map<String, dynamic>>('/me/images/upload-url', {
-    'kind': 'message',
+    'kind': kind,
     'content_type': 'image/jpeg',
     'size_bytes': size,
   });

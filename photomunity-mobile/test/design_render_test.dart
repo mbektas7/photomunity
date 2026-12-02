@@ -5,6 +5,7 @@
 //     --dart-define=RENDER_OUT=/tmp/shots \
 //     --dart-define=RENDER_LOGIN=email:parola \
 //     --dart-define=RENDER_ROUTES=/feed,/explore \
+//     (rota=dosya_adı; "rota>metin" açılınca o metne dokunur)
 //     --dart-define=RENDER_DARK=false
 import 'dart:convert';
 import 'dart:io';
@@ -172,10 +173,40 @@ void main() {
       final parts = hasName && route.split('=').length > (route.contains('?') ? 2 : 1)
           ? [route.substring(0, cut), route.substring(cut + 1)]
           : [route];
-      router.go(parts[0]);
+      // "rota>metin": açıldıktan sonra o metne dokunulur (ör. tam ekran önizleme gibi rotası olmayan ekranlar)
+      final tapCut = parts[0].indexOf('>');
+      final path = tapCut < 0 ? parts[0] : parts[0].substring(0, tapCut);
+      router.go(path);
       await tester.pump();
       await settle();
       await settle();
+      if (tapCut >= 0) {
+        final all = find.text(parts[0].substring(tapCut + 1));
+        // Tembel listelerde öğe henüz kurulmamış olabilir: bulunana dek aşağı kaydır
+        // (sayfanın ana, en uzun dikey kaydırılabilir alanı; yazı alanlarının iç kaydırıcıları değil)
+        // Kaydırınca kurulan bölümler kendi verisini yükler: her adımda kısa bekleme
+        for (var i = 0; i < 40 && all.evaluate().isEmpty; i++) {
+          if (i % 4 == 3) await settle();
+          final views = find.byType(Scrollable).hitTestable().evaluate().where((e) => (e.widget as Scrollable).axisDirection == AxisDirection.down).toList()
+            ..sort((a, b) => (b.size?.height ?? 0).compareTo(a.size?.height ?? 0));
+          if (views.isEmpty) break;
+          final pos = (views.first.widget as Scrollable).controller?.position ?? Scrollable.of(views.first).position;
+          pos.jumpTo((pos.pixels + 400).clamp(0, pos.maxScrollExtent));
+          await tester.pump();
+        }
+        if (all.evaluate().isEmpty) {
+          // ignore: avoid_print
+          print('render: "${parts[0].substring(tapCut + 1)}" bulunamadı');
+        } else {
+          final target = all.first;
+          await tester.ensureVisible(target);
+          await tester.pump();
+          await tester.tap(target, warnIfMissed: false);
+          await tester.pump();
+          await settle();
+          await settle();
+        }
+      }
       final name = parts.length > 1 ? parts[1] : parts[0].replaceAll('/', '_');
       await tester.runAsync(() async {
         final image = await captureImage(tester.element(find.byType(MaterialApp).first));

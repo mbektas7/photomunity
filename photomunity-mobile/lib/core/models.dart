@@ -473,12 +473,17 @@ class AppNotification {
 
   /// Dokunulunca açılacak ekran (push verisiyle aynı mantık).
   String get route =>
-      routeFor(data, photoId: photoId, username: actor?.username);
+      routeFor(data, photoId: photoId, username: actor?.username, type: type);
 }
 
-String routeFor(Map<String, String> data, {String? photoId, String? username}) {
+String routeFor(Map<String, String> data, {String? photoId, String? username, String? type}) {
   final link = data['link'];
   if (link != null && link.startsWith('/')) return link; // yönetim duyurusu
+  // Grup sohbetleri: davet → davetler (Gruplar sekmesi), yeni mesaj → o grup
+  final group = data['group_id'];
+  final kind = type ?? data['type'];
+  if (kind == 'group_invite') return '/messages?tab=groups';
+  if (group != null) return '/messages/groups/$group';
   final contest = data['contest_id'];
   final community = data['community_slug'];
   final photo = photoId ?? data['photo_id'];
@@ -600,6 +605,9 @@ class Entry {
           ? null
           : UserCard.fromJson(j['user'] as Map<String, dynamic>),
       disqualified = j['disqualified'] as bool? ?? false,
+      disqualifyReason = _opt(j['disqualify_reason']),
+      number = _opt(j['number']),
+      createdAt = j['created_at'] == null ? null : _dt(j['created_at']),
       rank = _opt(j['rank']),
       score = _d(j['score']),
       prize = _opt(j['prize']),
@@ -617,6 +625,11 @@ class Entry {
   final Map<String, ImageVariant> images;
   final UserCard? user;
   final bool disqualified;
+
+  /// Yalnızca yönetici listesinde: geçersiz sayma gerekçesi, kalıcı başvuru numarası (#N) ve katılım zamanı.
+  final String? disqualifyReason;
+  final int? number;
+  final DateTime? createdAt;
   final int? rank;
   final double? score;
   final String? prize;
@@ -641,6 +654,9 @@ class Entry {
       images = e.images,
       user = e.user,
       disqualified = e.disqualified,
+      disqualifyReason = e.disqualifyReason,
+      number = e.number,
+      createdAt = e.createdAt,
       rank = e.rank,
       score = e.score,
       prize = e.prize,
@@ -844,10 +860,29 @@ class Reaction {
   final String emoji;
 }
 
+/// Grup sistem mesajı: created | joined | left | removed | renamed | photo_changed | photo_removed | promoted | demoted.
+class SystemEvent {
+  SystemEvent.fromJson(Map<String, dynamic> j)
+    : code = j['code'] as String,
+      actor = j['actor'] == null ? null : UserCard.fromJson(j['actor'] as Map<String, dynamic>),
+      target = j['target'] == null ? null : UserCard.fromJson(j['target'] as Map<String, dynamic>),
+      name = _opt(j['name']);
+  final String code;
+
+  /// İşlemi yapan (otomatik yönetici devrinde null).
+  final UserCard? actor;
+  final UserCard? target;
+  final String? name;
+}
+
 class ChatMessage {
   ChatMessage.fromJson(Map<String, dynamic> j)
     : id = j['id'] as String,
-      conversationId = j['conversation_id'] as String,
+      conversationId = _opt(j['conversation_id']),
+      groupId = _opt(j['group_id']),
+      kind = j['kind'] as String? ?? 'text',
+      sender = j['sender'] == null ? null : UserCard.fromJson(j['sender'] as Map<String, dynamic>),
+      system = j['system'] == null ? null : SystemEvent.fromJson(j['system'] as Map<String, dynamic>),
       senderId = j['sender_id'] as String,
       body = _opt(j['body']),
       photo = j['photo'] == null
@@ -875,13 +910,17 @@ class ChatMessage {
   /// Gönder'e basınca hemen sohbete düşen yerel mesaj; sunucu yanıtı gelince gerçeğiyle değişir.
   ChatMessage.pending({
     required this.id,
-    required this.conversationId,
+    this.conversationId,
+    this.groupId,
+    this.sender,
     required this.senderId,
     required Map<String, dynamic> this.payload,
     this.body,
     this.gif,
     this.replyTo,
-  }) : photo = null,
+  }) : kind = gif != null ? 'gif' : 'text',
+       system = null,
+       photo = null,
        location = null,
        image = null,
        reactions = const [],
@@ -893,6 +932,10 @@ class ChatMessage {
       payload = m.payload,
       id = m.id,
       conversationId = m.conversationId,
+      groupId = m.groupId,
+      kind = m.kind,
+      sender = m.sender,
+      system = m.system,
       senderId = m.senderId,
       body = m.body,
       photo = m.photo,
@@ -914,7 +957,23 @@ class ChatMessage {
   bool get isLocal => sendState != null;
 
   final String id;
-  final String conversationId;
+
+  /// Birebir sohbet mesajında dolu.
+  final String? conversationId;
+
+  /// Grup mesajında dolu.
+  final String? groupId;
+  final String kind; // text | photo | image | gif | location | system
+
+  /// Yalnız grup mesajlarında: gönderen.
+  final UserCard? sender;
+
+  /// Grup sistem mesajı ("Ayşe gruba katıldı").
+  final SystemEvent? system;
+  bool get isSystem => kind == 'system' || system != null;
+
+  /// Mesaj önbelleğinin anahtarı: birebirde sohbet kimliği, grupta `g:<grup>`.
+  String get threadKey => groupId != null ? 'g:$groupId' : conversationId!;
   final String senderId;
   final String? body;
   final PhotoCard? photo;
@@ -927,7 +986,7 @@ class ChatMessage {
 
   /// Moderasyonla içeriği kaldırılmış mesaj.
   bool get removed =>
-      body == null && photo == null && location == null && image == null && gif == null;
+      !isSystem && body == null && photo == null && location == null && image == null && gif == null;
 }
 
 class PhotoComment {
@@ -998,6 +1057,82 @@ class Conversation {
   final int unread;
   final DateTime lastMessageAt;
   final DateTime? otherLastReadAt;
+}
+
+// ---------------------------------------------------------------- Grup sohbetleri
+
+/// `GroupOut`: grup listesi, davetler ve grup ayrıntısı.
+class ChatGroup {
+  ChatGroup.fromJson(Map<String, dynamic> j)
+    : id = j['id'] as String,
+      name = j['name'] as String,
+      photo = j['photo'] == null ? null : ImageVariant.fromJson(j['photo'] as Map<String, dynamic>),
+      createdBy = _opt(j['created_by']),
+      lastMessageAt = _dt(j['last_message_at']),
+      myRole = j['my_role'] as String? ?? 'member',
+      myStatus = j['my_status'] as String? ?? 'active',
+      muted = j['muted'] as bool? ?? false,
+      invitedBy = j['invited_by'] == null ? null : UserCard.fromJson(j['invited_by'] as Map<String, dynamic>),
+      memberCount = j['member_count'] as int? ?? 0,
+      invitedCount = j['invited_count'] as int? ?? 0,
+      membersPreview = ((j['members_preview'] as List?) ?? const [])
+          .map((e) => UserCard.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      lastMessage = j['last_message'] == null
+          ? null
+          : ChatMessage.fromJson(j['last_message'] as Map<String, dynamic>),
+      unread = j['unread'] as int? ?? 0,
+      skipped = ((j['skipped'] as List?) ?? const [])
+          .map((e) => InviteSkip.fromJson(e as Map<String, dynamic>))
+          .toList();
+
+  final String id;
+  final String name;
+  final ImageVariant? photo;
+  final String? createdBy;
+  final DateTime lastMessageAt;
+  final String myRole; // admin | member
+  final String myStatus; // active | invited
+  final bool muted;
+  final UserCard? invitedBy;
+  final int memberCount;
+  final int invitedCount;
+  final List<UserCard> membersPreview;
+  final ChatMessage? lastMessage;
+  final int unread;
+
+  /// Yalnız oluşturma yanıtında: davet edilemeyenler.
+  final List<InviteSkip> skipped;
+  bool get isAdmin => myRole == 'admin';
+}
+
+/// Davet edilemeyen kişi: not_found | cannot_message | already_member | already_invited.
+class InviteSkip {
+  InviteSkip.fromJson(Map<String, dynamic> j)
+    : username = j['username'] as String,
+      code = j['code'] as String;
+  final String username;
+  final String code;
+}
+
+class GroupMember {
+  GroupMember.fromJson(Map<String, dynamic> j)
+    : user = UserCard.fromJson(j['user'] as Map<String, dynamic>),
+      role = j['role'] as String? ?? 'member',
+      status = j['status'] as String? ?? 'active',
+      invitedBy = _opt(j['invited_by']),
+      createdAt = _dt(j['created_at']),
+      joinedAt = j['joined_at'] == null ? null : _dt(j['joined_at']),
+      lastReadAt = j['last_read_at'] == null ? null : _dt(j['last_read_at']);
+  final UserCard user;
+  final String role; // admin | member
+  final String status; // active | invited
+  final String? invitedBy;
+  final DateTime createdAt;
+  final DateTime? joinedAt;
+  final DateTime? lastReadAt;
+  bool get isAdmin => role == 'admin';
+  bool get invited => status == 'invited';
 }
 
 // =====================================================================  Revizyon 7

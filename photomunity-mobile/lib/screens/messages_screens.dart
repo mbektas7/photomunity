@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -18,6 +21,8 @@ import '../widgets/intro.dart';
 import '../widgets/chat_extras.dart';
 import '../widgets/community_widgets.dart' show pickMyPhoto;
 
+part 'group_screens.dart';
+
 /// Akış ekranının üst çubuğundaki mesaj simgesi ve okunmamış rozeti.
 class MessagesButton extends ConsumerWidget {
   const MessagesButton({super.key, this.filled = false});
@@ -29,7 +34,7 @@ class MessagesButton extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
     final u = ref.watch(messageUnreadProvider).asData?.value;
-    final count = (u?.inbox ?? 0) + (u?.requests ?? 0);
+    final count = (u?.inbox ?? 0) + (u?.requests ?? 0) + (u?.groups ?? 0) + (u?.groupInvites ?? 0);
     return IconButton(
       style: filled
           ? IconButton.styleFrom(
@@ -52,26 +57,57 @@ class MessagesButton extends ConsumerWidget {
 }
 
 class ConversationsScreen extends ConsumerWidget {
-  const ConversationsScreen({super.key});
+  const ConversationsScreen({super.key, this.tab});
+
+  /// Açılış sekmesi: `groups` ya da `requests` (bildirimden gelince).
+  final String? tab;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = L10n.of(context);
     final p = context.palette;
-    final requests = ref.watch(messageUnreadProvider).asData?.value.requests ?? 0;
+    final unread = ref.watch(messageUnreadProvider).asData?.value;
+    final requests = unread?.requests ?? 0;
+    final groups = (unread?.groups ?? 0) + (unread?.groupInvites ?? 0);
     return DefaultTabController(
-      length: 2,
+      length: 3,
+      initialIndex: switch (tab) {
+        'groups' => 1,
+        'requests' => 2,
+        _ => 0,
+      },
       child: Scaffold(
         appBar: AppBar(
           title: Text(t('messages.title')),
-          actions: const [IntroButton(module: 'messages'), SizedBox(width: 12)],
+          actions: [
+            IconButton(
+              tooltip: t('groups.new'),
+              onPressed: () => context.push('/messages/groups/new'),
+              icon: const Icon(LucideIcons.usersRound),
+            ),
+            const IntroButton(module: 'messages'),
+            const SizedBox(width: 12),
+          ],
           bottom: TabBar(
             labelStyle: font(15, weight: 600),
             labelColor: p.ink,
             unselectedLabelColor: p.inkMuted,
             indicatorColor: p.ink,
+            labelPadding: const EdgeInsets.symmetric(horizontal: 8),
             tabs: [
               Tab(text: t('messages.inbox')),
+              Tab(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(t('groups.tab')),
+                    if (groups > 0) ...[
+                      const SizedBox(width: 6),
+                      Badge(backgroundColor: p.accent, textColor: p.accentInk, label: Text('$groups')),
+                    ],
+                  ],
+                ),
+              ),
               Tab(
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -90,6 +126,7 @@ class ConversationsScreen extends ConsumerWidget {
         body: const TabBarView(
           children: [
             _List(folder: 'inbox'),
+            _GroupsTab(),
             _List(folder: 'requests'),
           ],
         ),
@@ -117,7 +154,7 @@ class _RequestsBanner extends ConsumerWidget {
         borderRadius: BorderRadius.circular(20),
         child: InkWell(
           borderRadius: BorderRadius.circular(20),
-          onTap: () => DefaultTabController.of(context).animateTo(1),
+          onTap: () => DefaultTabController.of(context).animateTo(2),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
             child: Row(
@@ -203,15 +240,7 @@ class _List extends ConsumerWidget {
             }
             final c = value[i];
             final m = c.lastMessage;
-            final preview = m == null
-                ? ''
-                : '${m.senderId == me?.id ? '${t('messages.you')}: ' : ''}${m.body ?? (m.photo != null || m.image != null
-                          ? '📷 ${t('messages.photo')}'
-                          : m.gif != null
-                          ? 'GIF'
-                          : m.location != null
-                          ? '📍 ${t('messages.location')}'
-                          : t('messages.removed'))}';
+            final preview = m == null ? '' : messagePreview(t, m, me?.id);
             return ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               onTap: () => context.push('/messages/${c.id}'),
@@ -256,11 +285,34 @@ class _List extends ConsumerWidget {
   }
 }
 
+/// Listede son mesajın önizlemesi ("Sen: …", "📷 Fotoğraf", grupta "Ayşe: …" ya da sistem metni).
+String messagePreview(L10n t, ChatMessage m, String? meId, {bool group = false}) {
+  if (m.isSystem) return systemText(t, m, meId);
+  final who = m.senderId == meId
+      ? '${t('messages.you')}: '
+      : group && m.sender != null
+      ? '${m.sender!.displayName}: '
+      : '';
+  final what =
+      m.body ??
+      (m.photo != null || m.image != null
+          ? '📷 ${t('messages.photo')}'
+          : m.gif != null
+          ? 'GIF'
+          : m.location != null
+          ? '📍 ${t('messages.location')}'
+          : t('messages.removed'));
+  return '$who$what';
+}
+
 /// Sohbet ekranı. [conversationId] yoksa [username] ile yeni sohbet: ilk mesaj gönderilince oluşturulur.
+/// [groupId] verilirse grup sohbeti: aynı baloncuklar ve yazma alanı, başkalarının mesajında gönderen adı/avatarı,
+/// ortada sistem mesajları.
 class ChatScreen extends ConsumerStatefulWidget {
-  const ChatScreen({super.key, this.conversationId, this.username, this.initialText});
+  const ChatScreen({super.key, this.conversationId, this.username, this.initialText, this.groupId});
   final String? conversationId;
   final String? username;
+  final String? groupId;
 
   /// Yazma kutusuna önceden konan metin (ör. "Lisans iste").
   final String? initialText;
@@ -282,12 +334,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _selecting = false;
   final _selected = <String>{};
 
+  /// Mesaj önbelleği anahtarı: birebirde sohbet kimliği, grupta `g:<grup>`.
+  String? get _key => widget.groupId != null ? 'g:${widget.groupId}' : widget.conversationId;
+  bool get _isGroup => widget.groupId != null;
+
+  /// Grup ekranı açıkken (gerçek zamanlı "gruptan çıkarıldın" olayını grup bilgisi ekranı da bilsin).
+  static final openGroups = <String>{};
+
   @override
   void initState() {
     super.initState();
+    if (widget.groupId != null) openGroups.add(widget.groupId!);
     _scroll.addListener(() {
       // Liste ters çevrili: en üste yaklaşınca eski mesajları yükle
-      final cid = widget.conversationId;
+      final cid = _key;
       if (cid != null && _scroll.position.pixels > _scroll.position.maxScrollExtent - 300) {
         ref.read(messagesProvider(cid).notifier).loadOlder();
       }
@@ -308,10 +368,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   void dispose() {
+    if (widget.groupId != null) openGroups.remove(widget.groupId);
     _text.dispose();
     _scroll.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  /// Gönderim/silme sonrası listeleri ve sayaçları tazeler.
+  void _afterChange(String key) {
+    if (_isGroup) {
+      ref.invalidate(groupsProvider);
+      ref.invalidate(groupProvider(widget.groupId!));
+    } else {
+      ref.invalidate(conversationsProvider);
+      ref.invalidate(conversationProvider(key));
+    }
   }
 
   /// Metin ve GIF: anında sohbete düşer, istek arka planda gider (Instagram gibi).
@@ -323,7 +395,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (reply != null) payload = {...payload, 'reply_to_id': reply.id};
     final local = ChatMessage.pending(
       id: 'local-${DateTime.now().microsecondsSinceEpoch}',
-      conversationId: cid,
+      conversationId: _isGroup ? null : cid,
+      groupId: widget.groupId,
       senderId: me.id,
       payload: payload,
       body: payload['body'] as String?,
@@ -355,12 +428,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final ctrl = ref.read(messagesProvider(cid).notifier);
     final api = ref.read(apiProvider);
     try {
-      final m = await api.post<Map<String, dynamic>>('/conversations/$cid/messages', local.payload);
+      final m = await api.post<Map<String, dynamic>>('${threadPath(cid)}/messages', local.payload);
       ctrl.resolveLocal(local.id, ChatMessage.fromJson(m));
-      if (mounted) {
-        ref.invalidate(conversationsProvider);
-        ref.invalidate(conversationProvider(cid));
-      }
+      if (mounted) _afterChange(cid);
     } catch (e) {
       if (e is ApiException && e.code == 'message_profanity') return _rejectProfanity(cid, local);
       ctrl.setLocalState(local.id, 'failed');
@@ -423,7 +493,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _send(Map<String, dynamic> payload, {GifItem? gif}) async {
-    final cid0 = widget.conversationId;
+    final cid0 = _key;
     if (cid0 != null && (payload.containsKey('body') || gif != null)) {
       return _sendInstant(cid0, payload, gif: gif);
     }
@@ -438,17 +508,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final reply = _replyTo;
     if (reply != null) payload = {...payload, 'reply_to_id': reply.id};
     try {
-      final cid = widget.conversationId;
+      final cid = _key;
       if (cid == null) {
         final c = await api.post<Map<String, dynamic>>('/conversations', {'username': widget.username, ...payload});
         ref.invalidate(conversationsProvider);
         if (mounted) context.pushReplacement('/messages/${c['id']}');
         return;
       }
-      final m = await api.post<Map<String, dynamic>>('/conversations/$cid/messages', payload);
+      final m = await api.post<Map<String, dynamic>>('${threadPath(cid)}/messages', payload);
       ref.read(messagesProvider(cid).notifier).receive(ChatMessage.fromJson(m));
-      ref.invalidate(conversationsProvider);
-      ref.invalidate(conversationProvider(cid));
+      _afterChange(cid);
       if (mounted && _replyTo?.id == reply?.id) setState(() => _replyTo = null);
     } catch (e) {
       if (isText && _text.text.isEmpty) _text.text = draft;
@@ -496,7 +565,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
-  Future<void> _messageMenu(ChatMessage m, String? meId, UserCard other) async {
+  Future<void> _messageMenu(ChatMessage m, String? meId, String Function(String) nameOf) async {
     final mine = m.senderId == meId;
     final myReaction = m.reactions.where((r) => r.userId == meId).firstOrNull?.emoji;
     final action = await showMessageMenu(
@@ -505,7 +574,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         constraints: const BoxConstraints(maxHeight: 320),
         child: SingleChildScrollView(
           physics: const NeverScrollableScrollPhysics(),
-          child: _Bubble(m: m, mine: mine, meId: meId, otherName: other.displayName, compact: true),
+          child: _Bubble(m: m, mine: mine, meId: meId, nameOf: nameOf, compact: true),
         ),
       ),
       mine: mine,
@@ -525,12 +594,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     } else if (action == 'select') {
       _startSelection(m);
     } else if (action == 'delete') {
-      await _deleteMessages(m.conversationId, [m]);
+      await _deleteMessages(m.threadKey, [m]);
     }
   }
 
   /// Seçilebilir: kendi mesajım ve şu an gönderilmiyor (gidemeyenler yerelden silinir).
-  bool _canSelect(ChatMessage m, String? meId) => m.senderId == meId && m.sendState != 'sending';
+  bool _canSelect(ChatMessage m, String? meId) => m.senderId == meId && m.sendState != 'sending' && !m.isSystem;
 
   void _startSelection(ChatMessage m) {
     HapticFeedback.selectionClick();
@@ -593,12 +662,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       if (mounted) toast(context, L10n.of(context)('messages.delete_failed'));
     }
     if (!mounted) return;
-    ref.invalidate(conversationsProvider);
-    ref.invalidate(conversationProvider(cid));
+    _afterChange(cid);
   }
 
   /// Seçim modunun üst çubuğu: "N seçildi", kapat ve sil.
-  PreferredSizeWidget _selectionBar(Conversation? c, List<ChatMessage> selected) {
+  PreferredSizeWidget _selectionBar(String? key, List<ChatMessage> selected) {
     final t = L10n.of(context);
     final p = context.palette;
     return AppBar(
@@ -614,7 +682,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       actions: [
         IconButton(
           tooltip: t('messages.delete_selected'),
-          onPressed: selected.isEmpty || c == null ? null : () => _deleteMessages(c.id, selected),
+          onPressed: selected.isEmpty || key == null ? null : () => _deleteMessages(key, selected),
           icon: Icon(LucideIcons.trash2, color: selected.isEmpty ? p.inkSubtle : p.danger),
         ),
         const SizedBox(width: 8),
@@ -622,25 +690,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  Widget _selectable(ChatMessage m, String? meId, UserCard other) => _Selectable(
+  Widget _selectable(ChatMessage m, String? meId, String Function(String) nameOf, {Widget? child}) => _Selectable(
     selectable: _canSelect(m, meId),
     selected: _selected.contains(m.id),
-    dim: m.senderId != meId,
+    dim: m.senderId != meId || m.isSystem,
     onTap: () => _toggleSelected(m),
-    child: _Bubble(m: m, mine: m.senderId == meId, meId: meId, otherName: other.displayName),
+    child: child ?? _Bubble(m: m, mine: m.senderId == meId, meId: meId, nameOf: nameOf),
   );
 
   Future<void> _react(ChatMessage m, String emoji, String? meId) async {
     if (meId == null) return;
     try {
-      await ref.read(messagesProvider(m.conversationId).notifier).react(m.id, emoji, meId);
+      await ref.read(messagesProvider(m.threadKey).notifier).react(m.id, emoji, meId);
     } catch (e) {
       if (mounted) toast(context, errorText(context, e));
     }
   }
 
   void _startReply(ChatMessage m) {
-    if (m.removed) return;
+    if (m.removed || m.isSystem) return;
     HapticFeedback.selectionClick();
     setState(() {
       _replyTo = m;
@@ -712,13 +780,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _lastReadFor = items.last.id;
     ref
         .read(apiProvider)
-        .post<dynamic>('/conversations/$cid/read')
-        .then((_) => ref.invalidate(messageUnreadProvider))
+        .post<dynamic>('${threadPath(cid)}/read')
+        .then((_) {
+          ref.invalidate(messageUnreadProvider);
+          if (_isGroup) ref.invalidate(groupsProvider);
+        })
         .catchError((_) {});
   }
 
   @override
   Widget build(BuildContext context) {
+    final gid = widget.groupId;
+    if (gid != null) return _buildGroup(context, gid);
     final cid = widget.conversationId;
     if (cid == null) {
       final profile = ref.watch(profileProvider(widget.username!));
@@ -748,13 +821,95 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return _scaffold(context, c, c.other, msgs.items);
   }
 
-  Widget _scaffold(BuildContext context, Conversation? c, UserCard other, List<ChatMessage> items) {
+  Widget _buildGroup(BuildContext context, String gid) {
+    final t = L10n.of(context);
+    // Gruptan çıkarıldım ya da grup silindi: ekran (ve üstündeki grup bilgisi) kapanır
+    ref.listen(groupGoneProvider, (_, next) {
+      if (next == null || next.id != gid || !mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      final route = ModalRoute.of(context);
+      final nav = Navigator.of(context);
+      nav.popUntil((r) => r == route || r.isFirst);
+      if (nav.canPop()) nav.pop();
+      messenger.showSnackBar(SnackBar(content: Text(t(next.reason == 'deleted' ? 'groups.gone_deleted' : 'groups.gone_removed'))));
+    });
+    final group = ref.watch(groupProvider(gid));
+    final msgs = ref.watch(messagesProvider('g:$gid'));
+    final me = ref.watch(authProvider).asData?.value;
+    final g = group.asData?.value;
+    if (g == null) {
+      return group.hasError
+          ? Scaffold(appBar: AppBar(), body: ErrorView(error: group.error!, onRetry: () => ref.invalidate(groupProvider(gid))))
+          : const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _markRead('g:$gid', msgs.items, me?.id));
+    return _scaffold(context, null, null, msgs.items, group: g);
+  }
+
+  /// Grup sohbetinin üst çubuğu: fotoğraf/baş harfler, ad, üye sayısı; dokununca grup bilgisi.
+  PreferredSizeWidget _groupBar(ChatGroup g) {
+    final t = L10n.of(context);
+    final p = context.palette;
+    void info() => context.push('/messages/groups/${g.id}/info');
+    return AppBar(
+      backgroundColor: p.surface,
+      toolbarHeight: 66,
+      titleSpacing: 0,
+      title: InkWell(
+        onTap: info,
+        child: Row(
+          children: [
+            GroupAvatar(group: g, size: 40),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(g.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: font(17, weight: 700, color: p.ink)),
+                  Text(
+                    [
+                      t('groups.members_count', {'count': g.memberCount}),
+                      if (g.muted) t('groups.muted_short'),
+                    ].join(' · '),
+                    style: font(13.5, color: p.inkMuted),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        IconButton(tooltip: t('groups.info'), onPressed: info, icon: const Icon(LucideIcons.info)),
+        const SizedBox(width: 4),
+      ],
+    );
+  }
+
+  /// Grup bilgisi ekranındaki üye adları (alıntılar için) ve mesajlarda gelen gönderenler.
+  String Function(String) _nameResolver(List<ChatMessage> items, UserCard? other) {
+    final t = L10n.of(context);
+    final names = <String, String>{if (other != null) other.id: other.displayName};
+    if (_isGroup) {
+      for (final m in ref.watch(groupMembersProvider(widget.groupId!)).asData?.value ?? const <GroupMember>[]) {
+        names[m.user.id] = m.user.displayName;
+      }
+      for (final m in items) {
+        if (m.sender != null) names[m.sender!.id] = m.sender!.displayName;
+      }
+    }
+    return (id) => names[id] ?? other?.displayName ?? t('groups.someone');
+  }
+
+  Widget _scaffold(BuildContext context, Conversation? c, UserCard? other, List<ChatMessage> items, {ChatGroup? group}) {
     final t = L10n.of(context);
     final p = context.palette;
     final me = ref.watch(authProvider).asData?.value;
     final locale = t.locale.languageCode;
+    final nameOf = _nameResolver(items, other);
     final last = items.isEmpty ? null : items.last;
     final seen =
+        group == null &&
         last != null &&
         last.senderId == me?.id &&
         c?.otherLastReadAt != null &&
@@ -769,7 +924,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         if (!didPop && _selecting) _exitSelection();
       },
       child: Scaffold(
-        appBar: _selecting ? _selectionBar(c, selectedMsgs) : AppBar(
+        appBar: _selecting ? _selectionBar(_key, selectedMsgs) : group != null ? _groupBar(group) : AppBar(
           backgroundColor: context.palette.surface,
           toolbarHeight: 66,
           titleSpacing: 0,
@@ -777,7 +932,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             onTap: () => context.push('/u/${other.username}'),
             child: Row(
               children: [
-                Avatar(name: other.displayName, url: other.avatarUrl, size: 40),
+                Avatar(name: other!.displayName, url: other.avatarUrl, size: 40),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -812,12 +967,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         body: Column(
           children: [
             Expanded(
-              child: items.isEmpty && c == null
+              child: items.isEmpty && c == null && group == null
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.all(32),
                         child: Text(
-                          t('messages.new_hint', {'name': other.displayName}),
+                          t('messages.new_hint', {'name': other!.displayName}),
                           textAlign: TextAlign.center,
                           style: font(14.5, height: 1.5, color: p.inkMuted),
                         ),
@@ -843,6 +998,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         final m = items[idx];
                         final prev = idx > 0 ? items[idx - 1] : null;
                         final newDay = prev == null || !DateUtils.isSameDay(prev.createdAt, m.createdAt);
+                        final mine = m.senderId == me?.id;
+                        // Grupta başkasının mesajı: aynı kişinin art arda mesajlarında ad ve avatar bir kez
+                        final showSender =
+                            group != null &&
+                            !mine &&
+                            !m.isSystem &&
+                            (newDay || prev.isSystem || prev.senderId != m.senderId);
+                        Widget bubble(Widget child) => group == null || mine ? child : _SenderRow(m: m, first: showSender, child: child);
                         return Column(
                           children: [
                             if (newDay)
@@ -850,25 +1013,35 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                 padding: const EdgeInsets.symmetric(vertical: 10),
                                 child: Text(_day(m.createdAt, locale), style: font(13, weight: 600, color: p.inkMuted)),
                               ),
+                            if (m.isSystem)
+                              _SystemLine(text: systemText(t, m, me?.id))
+                            else
                             _Swipe(
                               onReply: m.isLocal || _selecting ? null : () => _startReply(m),
-                              child: _selecting ? _selectable(m, me?.id, other) : GestureDetector(
-                                onTap: m.sendState == 'failed' && widget.conversationId != null
-                                    ? () => _failedMenu(widget.conversationId!, m)
+                              child: _selecting
+                                  ? _selectable(
+                                      m,
+                                      me?.id,
+                                      nameOf,
+                                      child: bubble(_Bubble(m: m, mine: mine, meId: me?.id, nameOf: nameOf)),
+                                    )
+                                  : GestureDetector(
+                                onTap: m.sendState == 'failed' && _key != null
+                                    ? () => _failedMenu(_key!, m)
                                     : null,
                                 onLongPress: m.removed || m.isLocal
                                     ? null
                                     : () {
                                         HapticFeedback.mediumImpact();
-                                        _messageMenu(m, me?.id, other);
+                                        _messageMenu(m, me?.id, nameOf);
                                       },
-                                child: _Bubble(
+                                child: bubble(_Bubble(
                                   m: m,
-                                  mine: m.senderId == me?.id,
+                                  mine: mine,
                                   meId: me?.id,
-                                  otherName: other.displayName,
+                                  nameOf: nameOf,
                                   onReact: (e) => _react(m, e, me?.id),
-                                ),
+                                )),
                               ),
                             ),
                           ],
@@ -884,7 +1057,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(t('messages.request_from', {'name': other.displayName}), style: font(15, color: p.ink)),
+                    Text(t('messages.request_from', {'name': other!.displayName}), style: font(15, color: p.ink)),
                     const SizedBox(height: 4),
                     Text(t('messages.request_hint'), style: font(13, height: 1.4, color: p.inkMuted)),
                     const SizedBox(height: 12),
@@ -923,7 +1096,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       if (_replyTo != null)
                         ReplyChip(
                           title: t('messages.replying_to', {
-                            'name': _replyTo!.senderId == me?.id ? t('messages.you') : other.displayName,
+                            'name': _replyTo!.senderId == me?.id ? t('messages.you') : nameOf(_replyTo!.senderId),
                           }),
                           text:
                               _replyTo!.body ??
@@ -1160,14 +1333,16 @@ class _Bubble extends StatelessWidget {
     required this.m,
     required this.mine,
     required this.meId,
-    required this.otherName,
+    required this.nameOf,
     this.onReact,
     this.compact = false,
   });
   final ChatMessage m;
   final bool mine;
   final String? meId;
-  final String otherName;
+
+  /// Alıntılanan mesajın göndereninin adı (birebirde karşı taraf, grupta üye).
+  final String Function(String senderId) nameOf;
   final void Function(String emoji)? onReact;
   final bool compact; // uzun basma menüsündeki önizleme
 
@@ -1193,7 +1368,7 @@ class _Bubble extends StatelessWidget {
     final quote = q == null
         ? null
         : QuoteBlock(
-            name: q.senderId == meId ? t('messages.you') : otherName,
+            name: q.senderId == meId ? t('messages.you') : nameOf(q.senderId),
             text: quoteText(t, q),
             onDark: mine && (m.body != null),
             deleted: q.deleted,

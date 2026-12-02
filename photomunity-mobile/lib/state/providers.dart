@@ -163,6 +163,7 @@ class AuthController extends AsyncNotifier<Me?> {
     ref.invalidate(photoProvider);
     ref.invalidate(unreadCountProvider);
     ref.invalidate(notificationsProvider);
+    ref.invalidate(groupGoneProvider);
   }
 }
 
@@ -594,14 +595,18 @@ final realtimeProvider = Provider<RealtimeService>((ref) {
   // Gelen olayları önbelleğe işle
   final sub = rt.events.listen((e) {
     final cid = e['conversation_id'] as String?;
-    if (e['type'] == 'connected') {
+    final gid = e['group_id'] as String?;
+    final type = e['type'] as String?;
+    if (type == 'connected') {
       // Yeniden bağlandık: kopukken gelen mesajları açık sohbetlere ve listeye işle
       ref.invalidate(conversationsProvider);
       ref.invalidate(messageUnreadProvider);
+      ref.invalidate(groupsProvider);
+      ref.invalidate(groupInvitesProvider);
       for (final id in MessagesController.open.toList()) {
         ref.read(messagesProvider(id).notifier).syncLatest();
       }
-    } else if (e['type'] == 'message' && cid != null) {
+    } else if (type == 'message' && cid != null) {
       // Yalnız ekranda açık sohbetin önbelleği güncellenir; diğerleri açılınca sunucudan yüklenir
       if (MessagesController.open.contains(cid)) {
         ref
@@ -611,18 +616,13 @@ final realtimeProvider = Provider<RealtimeService>((ref) {
       ref.invalidate(conversationsProvider);
       ref.invalidate(messageUnreadProvider);
       ref.invalidate(conversationProvider(cid));
-    } else if (e['type'] == 'reaction' && cid != null) {
+    } else if (type == 'reaction' && cid != null) {
       if (MessagesController.open.contains(cid)) {
-        ref.read(messagesProvider(cid).notifier).setReactions(
-          e['message_id'] as String,
-          ((e['reactions'] as List?) ?? const [])
-              .map((x) => Reaction.fromJson(x as Map<String, dynamic>))
-              .toList(),
-        );
+        ref.read(messagesProvider(cid).notifier).setReactions(e['message_id'] as String, _reactions(e));
       }
-    } else if (e['type'] == 'read' && cid != null) {
+    } else if (type == 'read' && cid != null) {
       ref.invalidate(conversationProvider(cid));
-    } else if (e['type'] == 'messages_deleted' && cid != null) {
+    } else if (type == 'messages_deleted' && cid != null) {
       // Mesajlar herkesten silindi: açık sohbetten çıkar, listedeki önizlemeyi ve sayaçları tazele
       if (MessagesController.open.contains(cid)) {
         ref
@@ -632,6 +632,8 @@ final realtimeProvider = Provider<RealtimeService>((ref) {
       ref.invalidate(conversationsProvider);
       ref.invalidate(messageUnreadProvider);
       ref.invalidate(conversationProvider(cid));
+    } else if (gid != null) {
+      _groupEvent(ref, type, gid, e);
     }
   });
   // Arka plandan dönünce bağlantıyı hemen tazele (iOS soketi askıya alır)
@@ -644,16 +646,98 @@ final realtimeProvider = Provider<RealtimeService>((ref) {
   return rt;
 });
 
-final messageUnreadProvider =
-    FutureProvider.autoDispose<({int inbox, int requests})>((ref) async {
-      final r = await ref
-          .read(apiProvider)
-          .get<Map<String, dynamic>>('/messages/unread-count');
-      return (
-        inbox: r['inbox'] as int? ?? 0,
-        requests: r['requests'] as int? ?? 0,
-      );
-    });
+List<Reaction> _reactions(Map<String, dynamic> e) => ((e['reactions'] as List?) ?? const [])
+    .map((x) => Reaction.fromJson(x as Map<String, dynamic>))
+    .toList();
+
+/// Grup olaylarını önbelleğe işler (bkz. API sözleşmesi: group_* olayları).
+void _groupEvent(Ref ref, String? type, String gid, Map<String, dynamic> e) {
+  final key = 'g:$gid';
+  final open = MessagesController.open.contains(key);
+  void refreshGroup() {
+    ref.invalidate(groupProvider(gid));
+    ref.invalidate(groupMembersProvider(gid));
+    ref.invalidate(groupsProvider);
+  }
+
+  switch (type) {
+    case 'group_message':
+      final m = ChatMessage.fromJson(e['message'] as Map<String, dynamic>);
+      if (open) ref.read(messagesProvider(key).notifier).receive(m);
+      ref.invalidate(groupsProvider);
+      ref.invalidate(messageUnreadProvider);
+      // Üyelik ya da ad/fotoğraf değişikliğini anlatan sistem mesajı: grup bilgisini tazele
+      if (m.isSystem) refreshGroup();
+    case 'group_reaction':
+      if (open) ref.read(messagesProvider(key).notifier).setReactions(e['message_id'] as String, _reactions(e));
+    case 'group_messages_deleted':
+      if (open) {
+        ref.read(messagesProvider(key).notifier).removeIds(((e['ids'] as List?) ?? const []).cast<String>());
+      }
+      ref.invalidate(groupsProvider);
+      ref.invalidate(messageUnreadProvider);
+    case 'group_read':
+      ref.invalidate(groupMembersProvider(gid));
+    case 'group_updated' || 'group_member':
+      refreshGroup();
+    case 'group_invite' || 'group_invite_cancelled':
+      ref.invalidate(groupInvitesProvider);
+      ref.invalidate(messageUnreadProvider);
+    case 'group_removed' || 'group_deleted':
+      ref.invalidate(groupsProvider);
+      ref.invalidate(groupInvitesProvider);
+      ref.invalidate(messageUnreadProvider);
+      ref.read(groupGoneProvider.notifier).gone(gid, type == 'group_deleted' ? 'deleted' : 'removed');
+  }
+}
+
+typedef MessageUnread = ({int inbox, int requests, int groups, int groupInvites});
+
+final messageUnreadProvider = FutureProvider.autoDispose<MessageUnread>((ref) async {
+  final r = await ref.read(apiProvider).get<Map<String, dynamic>>('/messages/unread-count');
+  return (
+    inbox: r['inbox'] as int? ?? 0,
+    requests: r['requests'] as int? ?? 0,
+    groups: r['groups'] as int? ?? 0,
+    groupInvites: r['group_invites'] as int? ?? 0,
+  );
+});
+
+// ---- Grup sohbetleri
+
+/// Etkin gruplarım (son mesaja göre yeniden eskiye).
+final groupsProvider = FutureProvider.autoDispose<List<ChatGroup>>((ref) async {
+  final r = await ref.read(apiProvider).get<List<dynamic>>('/groups', query: {'limit': 100});
+  return r.map((e) => ChatGroup.fromJson(e as Map<String, dynamic>)).toList();
+});
+
+/// Bekleyen grup davetlerim.
+final groupInvitesProvider = FutureProvider.autoDispose<List<ChatGroup>>((ref) async {
+  final r = await ref.read(apiProvider).get<List<dynamic>>('/groups/invites');
+  return r.map((e) => ChatGroup.fromJson(e as Map<String, dynamic>)).toList();
+});
+
+final groupProvider = FutureProvider.autoDispose.family<ChatGroup, String>((ref, id) async {
+  return ChatGroup.fromJson(await ref.read(apiProvider).get<Map<String, dynamic>>('/groups/$id'));
+});
+
+final groupMembersProvider = FutureProvider.autoDispose.family<List<GroupMember>, String>((ref, id) async {
+  final r = await ref.read(apiProvider).get<List<dynamic>>('/groups/$id/members');
+  return r.map((e) => GroupMember.fromJson(e as Map<String, dynamic>)).toList();
+});
+
+/// Gruptan çıkarıldım ya da grup silindi (gerçek zamanlı). Açık grup ekranları dinleyip kapanır.
+final groupGoneProvider = NotifierProvider<GroupGone, ({String id, String reason, int seq})?>(GroupGone.new);
+
+class GroupGone extends Notifier<({String id, String reason, int seq})?> {
+  @override
+  ({String id, String reason, int seq})? build() => null;
+  int _seq = 0;
+  void gone(String id, String reason) => state = (id: id, reason: reason, seq: ++_seq);
+}
+
+/// Mesaj önbelleği anahtarının API yolu: `g:<grup>` → `/groups/<grup>`, diğerleri → `/conversations/<sohbet>`.
+String threadPath(String key) => key.startsWith('g:') ? '/groups/${key.substring(2)}' : '/conversations/$key';
 
 final conversationsProvider = FutureProvider.autoDispose
     .family<List<Conversation>, String>((ref, folder) async {
@@ -687,7 +771,8 @@ class MessagesState {
   final bool done;
 }
 
-// Sohbetten çıkınca önbellek atılır; sohbete her girişte güncel mesajlar sunucudan gelir
+// Sohbetten çıkınca önbellek atılır; sohbete her girişte güncel mesajlar sunucudan gelir.
+// Anahtar: birebir sohbet kimliği ya da grup için `g:<grup kimliği>` (bkz. [threadPath]).
 final messagesProvider = NotifierProvider.autoDispose
     .family<MessagesController, MessagesState, String>(MessagesController.new);
 
@@ -712,7 +797,7 @@ class MessagesController extends Notifier<MessagesState> {
     try {
       final res = await ref
           .read(apiProvider)
-          .get<Map<String, dynamic>>('/conversations/$conversationId/messages');
+          .get<Map<String, dynamic>>('${threadPath(conversationId)}/messages');
       if (!ref.mounted) return;
       final have = {for (final m in state.items) m.id};
       final fresh = (res['items'] as List)
@@ -741,7 +826,7 @@ class MessagesController extends Notifier<MessagesState> {
       final res = await ref
           .read(apiProvider)
           .get<Map<String, dynamic>>(
-            '/conversations/$conversationId/messages',
+            '${threadPath(conversationId)}/messages',
             query: {'before': ?state.cursor},
           );
       if (!ref.mounted) return;
@@ -788,7 +873,7 @@ class MessagesController extends Notifier<MessagesState> {
       if (!remove) Reaction(meId, emoji),
     ]);
     final api = ref.read(apiProvider);
-    final path = '/conversations/$conversationId/messages/$messageId/reaction';
+    final path = '${threadPath(conversationId)}/messages/$messageId/reaction';
     try {
       final res = remove
           ? await api.delete<List<dynamic>>(path)
@@ -870,7 +955,7 @@ class MessagesController extends Notifier<MessagesState> {
     try {
       while (done < remote.length) {
         final chunk = remote.skip(done).take(100).map((m) => m.id).toList();
-        await api.post<dynamic>('/conversations/$conversationId/messages/delete', {'ids': chunk});
+        await api.post<dynamic>('${threadPath(conversationId)}/messages/delete', {'ids': chunk});
         done += chunk.length;
       }
       removeIds(remote.map((m) => m.id));

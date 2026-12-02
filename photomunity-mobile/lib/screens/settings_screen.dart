@@ -748,14 +748,27 @@ const _pushTypes = [
   'plan_reminder',
   'plan_weather',
   'plan_join',
+  'contest_updated',
+  'group_invite',
+  'new_group_message',
 ];
 
+/// Sunucu ayarlarında olmadan gösterilmeyen (yeni) türler.
+const _newPushTypes = {'plan_join', 'contest_updated', 'group_invite', 'new_group_message'};
+
+/// Bilgilendirme e-postaları (hesap güvenliği e-postaları kapatılamaz).
+const _emailTypes = ['contest_updated'];
+
+/// Anahtarlar: push türleri olduğu gibi, e-posta tercihleri `email.<tür>`.
 final _notificationSettingsProvider =
     FutureProvider.autoDispose<Map<String, bool>>((ref) async {
       final res = await ref
           .read(apiProvider)
           .get<Map<String, dynamic>>('/me/notification-settings');
-      return (res['push'] as Map).map((k, v) => MapEntry('$k', v == true));
+      return {
+        ...(res['push'] as Map).map((k, v) => MapEntry('$k', v == true)),
+        ...((res['email'] as Map?) ?? const {}).map((k, v) => MapEntry('email.$k', v == true)),
+      };
     });
 
 class _NotificationSettings extends ConsumerStatefulWidget {
@@ -773,7 +786,7 @@ class _NotificationSettingsState extends ConsumerState<_NotificationSettings> {
     setState(() => _local[type] = value);
     try {
       await ref.read(apiProvider).patch<dynamic>('/me/notification-settings', {
-        'push': {type: value},
+        if (type.startsWith('email.')) 'email': {type.substring(6): value} else 'push': {type: value},
       });
     } catch (e) {
       if (mounted) {
@@ -802,9 +815,10 @@ class _NotificationSettingsState extends ConsumerState<_NotificationSettings> {
             child: Center(child: CircularProgressIndicator()),
           )
         else
+        ...[
           for (final type in _pushTypes)
             // Yeni türler sunucu ayarlarında varsa gösterilir
-            if (type != 'plan_join' || saved.containsKey(type))
+            if (!_newPushTypes.contains(type) || saved.containsKey(type))
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(
@@ -814,6 +828,21 @@ class _NotificationSettingsState extends ConsumerState<_NotificationSettings> {
               value: _local[type] ?? saved[type] ?? false,
               onChanged: (v) => _set(type, v),
             ),
+          if (_emailTypes.any((e) => saved.containsKey('email.$e'))) ...[
+            const SizedBox(height: 16),
+            SectionTitle(t('settings.email'), lead: t('settings.email_lead')),
+            const SizedBox(height: 8),
+            for (final type in _emailTypes)
+              if (saved.containsKey('email.$type'))
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(t('settings.email.$type'), style: font(15, color: p.ink)),
+                  subtitle: Text(t('settings.email.${type}_hint'), style: font(13, color: p.inkMuted)),
+                  value: _local['email.$type'] ?? saved['email.$type'] ?? true,
+                  onChanged: (v) => _set('email.$type', v),
+                ),
+          ],
+        ],
       ],
     );
   }
