@@ -26,7 +26,7 @@ from app.models import (
 from app.schemas import ImageVariant, UserCard
 from app.services import storage
 from app.services.contests import contest_status, entry_counts, validate_dates
-from app.services.push import user_sound, get_fcm
+from app.services.push import VOIP_PLATFORM, user_sound, get_fcm
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 public = APIRouter(tags=["announcements"])
@@ -701,7 +701,8 @@ async def _push_announcement(user_ids: list[uuid.UUID], a: dict) -> None:
             locales = {uid: loc for uid, loc, _ in rows}
             sounds = {uid: user_sound(prefs) for uid, _, prefs in rows}
             invalid: list[str] = []
-            for uid, token in (await db.execute(select(DeviceToken.user_id, DeviceToken.token).where(DeviceToken.user_id.in_(chunk)))).all():
+            for uid, token in (await db.execute(select(DeviceToken.user_id, DeviceToken.token).where(
+                    DeviceToken.user_id.in_(chunk), DeviceToken.platform != VOIP_PLATFORM))).all():
                 lang = "tr" if locales.get(uid) == "tr" else "en"
                 data = {"type": "announcement", **({"link": a["link"]} if a.get("link") else {})}
                 if fcm is None:

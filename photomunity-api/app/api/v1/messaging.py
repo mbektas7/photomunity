@@ -82,9 +82,9 @@ async def _message_outs(db: AsyncSession, messages: list[Message], viewer: User)
     for m in messages:
         if m.group_id:
             user_ids.add(m.sender_id)
-            for k in ("actor_id", "target_id"):
-                if (m.system or {}).get(k):
-                    user_ids.add(uuid.UUID(m.system[k]))
+        for k in ("actor_id", "target_id"):  # birebirde de sistem mesajı olabilir (arama geçmişi)
+            if (m.system or {}).get(k):
+                user_ids.add(uuid.UUID(m.system[k]))
     users = {u.id: UserCard.model_validate(u) for u in await db.scalars(select(User).where(User.id.in_(user_ids)))} if user_ids else {}
 
     def card(v: str | None) -> UserCard | None:
@@ -103,7 +103,7 @@ async def _message_outs(db: AsyncSession, messages: list[Message], viewer: User)
             id=m.id, conversation_id=m.conversation_id, group_id=m.group_id, kind=_kind(m), sender_id=m.sender_id,
             sender=users.get(m.sender_id) if m.group_id else None,
             system=SystemEventOut(code=m.system["code"], actor=card(m.system.get("actor_id")), target=card(m.system.get("target_id")),
-                                  name=m.system.get("name")) if m.system else None,
+                                  name=m.system.get("name"), call=m.system.get("call")) if m.system else None,
             body=m.body, created_at=m.created_at,
             photo=cards.get(m.photo_id) if m.photo_id else None,
             location=LocationIn(latitude=m.latitude, longitude=m.longitude, name=m.location_name) if m.latitude is not None else None,
@@ -454,7 +454,7 @@ async def delete_messages(cid: uuid.UUID, body: MessagesDeleteIn, background: Ba
     rows = list(await db.scalars(select(Message).where(Message.id.in_(ids), Message.conversation_id == c.id)))
     if len(rows) != len(ids):
         raise AppError(404, "not_found")
-    if any(m.sender_id != user.id for m in rows):
+    if any(m.sender_id != user.id or m.system for m in rows):
         raise AppError(403, "cannot_delete_message")
     keys = await soft_delete(db, rows)
     if keys:

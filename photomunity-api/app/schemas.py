@@ -10,6 +10,7 @@ from app.models import EquipmentType, PhotoStatus
 USERNAME_RE = re.compile(r"^[a-z0-9_.]{3,30}$")
 Locale = Literal["tr", "en"]
 License = Literal["all_rights", "cc_by", "cc_by_nc", "contact"]
+CallPermission = Literal["everyone", "following", "nobody"]
 
 
 class ORM(BaseModel):
@@ -118,6 +119,7 @@ class MeOut(ORM):
     onboarding_done: bool = True
     default_license: str = "all_rights"
     default_downloads_disabled: bool = False
+    call_permission: CallPermission = "everyone"
     created_at: datetime
 
 
@@ -147,6 +149,7 @@ class MeUpdate(BaseModel):
     onboarding_done: bool | None = None  # true: tanıtım bitti ya da kapatıldı
     default_license: License | None = None
     default_downloads_disabled: bool | None = None
+    call_permission: CallPermission | None = None
 
     @field_validator("username")
     @classmethod
@@ -384,7 +387,7 @@ class MarkReadIn(BaseModel):
 
 class DeviceIn(BaseModel):
     token: str = Field(min_length=10, max_length=500)
-    platform: Literal["ios", "android", "web"]
+    platform: Literal["ios", "android", "web", "ios_voip"]  # ios_voip: PushKit token'ı (yalnız gelen arama push'u)
 
 
 class NotificationSettings(BaseModel):
@@ -698,9 +701,17 @@ class StartConversationIn(MessageIn):
     username: str
 
 
+class SystemCallOut(BaseModel):
+    kind: Literal["video", "audio"]
+    status: Literal["completed", "missed", "declined", "cancelled"]
+    duration_sec: int | None = None
+
+
 class SystemEventOut(BaseModel):
-    """Grup sistem mesajı: created | joined | left | removed | renamed | photo_changed | photo_removed | promoted | demoted."""
+    """Grup sistem mesajı: created | joined | left | removed | renamed | photo_changed | photo_removed | promoted | demoted.
+    Birebir sohbette: call (arama geçmişi; actor = arayan)."""
     code: str
+    call: SystemCallOut | None = None
     actor: UserCard | None = None  # işlemi yapan (left/joined'de kişinin kendisi; otomatik devirde null)
     target: UserCard | None = None  # removed / promoted / demoted için etkilenen kişi
     name: str | None = None  # created / renamed için grup adı
@@ -1229,3 +1240,32 @@ class GearName(BaseModel):
 
 
 MessageOut.model_rebuild()
+
+
+# ---------- Aramalar ----------
+CallKind = Literal["video", "audio"]
+
+
+class CallConfigOut(BaseModel):
+    enabled: bool
+    url: str | None = None
+
+
+class CallStartIn(BaseModel):
+    conversation_id: uuid.UUID
+    kind: CallKind
+
+
+class CallOut(BaseModel):
+    id: uuid.UUID
+    conversation_id: uuid.UUID
+    kind: CallKind
+    status: Literal["ringing", "ongoing", "ended", "declined", "missed", "cancelled"]
+    caller: UserCard
+    callee: UserCard
+    created_at: datetime
+    answered_at: datetime | None = None
+    ended_at: datetime | None = None
+    duration_sec: int | None = None
+    url: str | None = None  # LiveKit wss adresi
+    token: str | None = None  # isteyen katılımcının LiveKit token'ı; gerçek zamanlı olaylarda hiç yoktur

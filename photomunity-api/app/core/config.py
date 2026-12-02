@@ -66,6 +66,23 @@ class Settings(BaseSettings):
     fcm_service_account_file: str | None = None
     fcm_service_account_json: str | None = None
 
+    # Görüntülü/sesli arama (kendi sunucumuzdaki LiveKit). URL + anahtar + gizli anahtar tanımlı değilse aramalar kapalıdır.
+    livekit_url: str = ""          # istemcilerin bağlandığı adres (wss://rtc.<alan adı>)
+    livekit_api_key: str = ""
+    livekit_api_secret: str = ""
+    livekit_api_host: str = "http://livekit:7880"  # API'nin oda silmek için iç ağdan eriştiği adres
+
+    # iOS VoIP push (PushKit, APNs). Boşsa gelen arama push'u yalnızca log'a yazılır.
+    apns_key_id: str = ""
+    apns_team_id: str = ""
+    apns_topic: str = ""           # uygulama paket kimliği; VoIP konusu <topic>.voip
+    apns_private_key: str = ""     # .p8 içeriği (satır sonları \n olarak da verilebilir)
+    apns_use_sandbox: bool = False
+
+    @property
+    def calls_enabled(self) -> bool:
+        return bool(self.livekit_url and self.livekit_api_key and self.livekit_api_secret)
+
     # İstek sınırlama (Redis varsa Redis'te, yoksa süreç belleğinde)
     rate_limit_enabled: bool = True
     trust_proxy_headers: bool = False  # yalnızca güvenilir bir ters vekil arkasında açın

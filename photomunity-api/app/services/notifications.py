@@ -8,7 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core import database
 from app.models import DeviceToken, Notification, User
-from app.services.push import get_fcm, user_sound
+from app.services.push import VOIP_PLATFORM, get_fcm, user_sound
 
 log = logging.getLogger("photomunity.notifications")
 
@@ -41,6 +41,7 @@ PUSH_DEFAULTS: dict[str, bool] = {
     "contest_updated": True,
     "group_invite": True,
     "new_group_message": True,
+    "call_missed": True,
 }
 
 # E-posta tercihleri (yalnız bilgilendirme e-postaları; hesap güvenliği e-postaları kapatılamaz)
@@ -78,6 +79,13 @@ TEXT: dict[str, dict[str, str]] = {
     "contest_updated": {"tr": "{contest} yarışmasında değişiklik yapıldı. Ayrıntılar için dokun.", "en": "{contest} was updated. Tap to see what changed."},
     "group_invite": {"tr": "{actor} seni {group} grubuna davet etti.", "en": "{actor} invited you to the group {group}."},
     "new_group_message": {"tr": "{group} · {actor}: {preview}", "en": "{group} · {actor}: {preview}"},
+    # {call_kind} bildirimin verisindeki kind'dan (video | audio) dile göre üretilir
+    "call_missed": {"tr": "{actor} seni {call_kind} aradı (cevapsız arama).", "en": "Missed {call_kind} call from {actor}."},
+}
+
+CALL_KIND_TEXT: dict[str, dict[str, str]] = {
+    "tr": {"video": "görüntülü", "audio": "sesli"},
+    "en": {"video": "video", "audio": "voice"},
 }
 
 
@@ -93,6 +101,8 @@ def render(n: Notification, locale: str) -> str:
     for k, v in (n.data or {}).items():
         if k.endswith(f"_{lang}"):
             params[k[:-3]] = str(v)
+    if n.type == "call_missed":
+        params["call_kind"] = CALL_KIND_TEXT[lang].get((n.data or {}).get("kind"), CALL_KIND_TEXT[lang]["video"])
     try:
         return template.format(**params)
     except KeyError:
@@ -145,7 +155,8 @@ async def deliver(notification_ids: list[uuid.UUID]) -> None:
             user = await db.get(User, n.user_id)
             if not user or not user.is_active or not push_enabled(user, n.type):
                 continue
-            tokens = list(await db.scalars(select(DeviceToken.token).where(DeviceToken.user_id == user.id)))
+            tokens = list(await db.scalars(select(DeviceToken.token).where(DeviceToken.user_id == user.id,
+                                                                    DeviceToken.platform != VOIP_PLATFORM)))
             if not tokens:
                 continue
             body = render(n, user.locale)
@@ -155,7 +166,7 @@ async def deliver(notification_ids: list[uuid.UUID]) -> None:
             if n.actor:
                 data["username"] = n.actor.username
             for k in ("community_slug", "contest_id", "comment_id", "conversation_id", "theme_id", "critique_id",
-                      "event_id", "plan_id", "group_id"):
+                      "event_id", "plan_id", "group_id", "call_id", "kind"):
                 if k in (n.data or {}):
                     data[k] = str(n.data[k])
             if fcm is None:
@@ -175,7 +186,8 @@ async def push_direct(user_id: uuid.UUID, type_: str, actor_name: str, data: dic
         user = await db.get(User, user_id)
         if not user or not user.is_active or not push_enabled(user, type_):
             return
-        tokens = list(await db.scalars(select(DeviceToken.token).where(DeviceToken.user_id == user.id)))
+        tokens = list(await db.scalars(select(DeviceToken.token).where(DeviceToken.user_id == user.id,
+                                                                    DeviceToken.platform != VOIP_PLATFORM)))
         if not tokens:
             return
         template = TEXT[type_].get(user.locale) or TEXT[type_]["en"]

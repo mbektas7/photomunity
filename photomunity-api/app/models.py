@@ -80,6 +80,8 @@ class User(Base):
     # Yükleme varsayılanları (istemci göndermezse yeni fotoğrafa uygulanır)
     default_license: Mapped[str] = mapped_column(String(12), default="all_rights", server_default="all_rights")
     default_downloads_disabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Kimler arayabilir: everyone (kabul edilmiş sohbeti olan herkes) | following (yalnız takip ettiklerim) | nobody
+    call_permission: Mapped[str] = mapped_column(String(10), default="everyone", server_default="everyone")
     created_at: Mapped[datetime] = _created()
 
     @property
@@ -232,7 +234,7 @@ class DeviceToken(Base):
 
     token: Mapped[str] = mapped_column(String(500), primary_key=True)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    platform: Mapped[str] = mapped_column(String(10))  # ios | android | web
+    platform: Mapped[str] = mapped_column(String(10))  # ios | android | web | ios_voip (PushKit; yalnız gelen arama)
     created_at: Mapped[datetime] = _created()
 
 
@@ -536,6 +538,24 @@ class Message(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     photo: Mapped["Photo | None"] = relationship(lazy="raise")
+
+
+class Call(Base):
+    """Birebir görüntülü/sesli arama (LiveKit odası = arama id'si).
+    Durum: ringing → ongoing → ended; ringing → declined | missed (40 sn) | cancelled (arayan kapattı)."""
+
+    __tablename__ = "calls"
+    __table_args__ = (Index("ix_calls_status_created", "status", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
+    caller_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    callee_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(5))  # video | audio
+    status: Mapped[str] = mapped_column(String(10), default="ringing")
+    created_at: Mapped[datetime] = _created()
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ChatGroup(Base):

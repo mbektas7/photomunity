@@ -63,6 +63,29 @@ class FcmClient:
         log.warning("FCM %s: %s", r.status_code, r.text[:300])
         return True
 
+    async def send_data(self, token: str, data: dict[str, str], ttl_seconds: int = 30) -> bool:
+        """Yalnız veri içeren (notification bloğu olmayan) yüksek öncelikli Android mesajı; gelen arama gibi
+        uygulamanın kendisinin işlediği olaylar için. Dönüş değeri send() ile aynıdır."""
+        url = f"https://fcm.googleapis.com/v1/projects/{self.sa['project_id']}/messages:send"
+        message = {"message": {"token": token, "data": data,
+                               "android": {"priority": "high", "ttl": f"{ttl_seconds}s"}}}
+        async with httpx.AsyncClient(timeout=10) as client:
+            try:
+                headers = {"Authorization": f"Bearer {await self._access_token(client)}"}
+                r = await client.post(url, json=message, headers=headers)
+            except httpx.HTTPError:
+                log.exception("FCM isteği başarısız")
+                return True
+        if r.status_code == 200:
+            return True
+        if r.status_code == 404 or "UNREGISTERED" in r.text or "INVALID_ARGUMENT" in r.text:
+            return False
+        log.warning("FCM %s: %s", r.status_code, r.text[:300])
+        return True
+
+
+# PushKit (iOS VoIP) token'larının platformu: yalnız APNs VoIP ile gelen arama için; normal FCM push'larında kullanılmaz.
+VOIP_PLATFORM = "ios_voip"
 
 # Bildirim sesleri: anahtar → (iOS uygulama paketindeki ses dosyası, Android bildirim kanalı).
 # Android'de kanalın sesi sonradan değişmez; bu yüzden her ses ayrı bir kanaldır (uygulama kanalları oluşturur).

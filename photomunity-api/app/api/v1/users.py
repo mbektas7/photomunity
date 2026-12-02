@@ -58,6 +58,8 @@ async def get_me(user: User = Depends(get_current_user), db: AsyncSession = Depe
 @router.patch("/me", response_model=MeDetail)
 async def update_me(body: MeUpdate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     data = body.model_dump(exclude_unset=True)
+    if data.get("call_permission", "") is None:
+        data.pop("call_permission")
     if "username" in data and data["username"] != user.username:
         if await db.scalar(select(User.id).where(User.username == data["username"])):
             raise AppError(409, "username_taken")

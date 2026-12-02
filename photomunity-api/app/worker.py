@@ -88,9 +88,30 @@ async def subscription_tick(ctx):
         await db.commit()
 
 
+async def call_tick(ctx):
+    """20 saniyede bir: 40 sn'dir cevaplanmayan aramaları cevapsız yapar (bildirim, sistem mesajı, oda silme)."""
+    from app.services.calls import expire_tick
+
+    await expire_tick()
+
+
+async def startup(ctx):
+    """Worker'ın ürettiği gerçek zamanlı olaylar (ör. cevapsız arama) Redis üzerinden API süreçlerine dağıtılır."""
+    from redis.asyncio import from_url
+
+    from app.services.realtime import hub
+
+    try:
+        hub.redis = from_url(get_settings().redis_url)
+    except Exception:
+        hub.redis = None
+
+
 class WorkerSettings:
     functions = [process_photo_job]
+    on_startup = startup
     cron_jobs = [
+        cron(call_tick, second={0, 20, 40}),
         cron(contest_tick, minute=set(range(0, 60, 5)), run_at_startup=True),
         cron(subscription_tick, minute={17}),
         cron(theme_tick, minute=set(range(1, 60, 5))),

@@ -91,6 +91,12 @@ MESSAGES: dict[str, dict[str, str]] = {
     "not_group_admin": {"tr": "Bu işlemi yalnızca grup yöneticileri yapabilir.", "en": "Only group admins can do this."},
     "last_admin": {"tr": "Grubun son yöneticisi yetkisini bırakamaz; önce başka birini yönetici yap.", "en": "The last admin can't step down; make someone else an admin first."},
     "no_invite": {"tr": "Bu gruba bekleyen bir davetin yok.", "en": "You don't have a pending invite to this group."},
+    # Aramalar
+    "calls_unavailable": {"tr": "Görüntülü ve sesli arama şu an kullanılamıyor.", "en": "Video and voice calls are currently unavailable."},
+    "calls_not_allowed": {"tr": "Bu kişi arama kabul etmiyor.", "en": "This person isn't accepting calls."},
+    "callee_busy": {"tr": "Aradığın kişi şu an başka bir görüşmede.", "en": "The person you're calling is on another call."},
+    "caller_busy": {"tr": "Zaten devam eden bir araman var.", "en": "You're already in a call."},
+    "call_not_ringing": {"tr": "Bu arama artık çalmıyor.", "en": "This call is no longer ringing."},
     "gear_required": {"tr": "Bir kamera ya da lens seç.", "en": "Pick a camera or a lens."},
 }
 
