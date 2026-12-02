@@ -5,6 +5,7 @@
 #   https://$DOMAIN         web
 #   https://api.$DOMAIN     API (WebSocket dahil)
 #   https://media.$DOMAIN   fotoğraflar (yalnızca photos/ herkese açık) ve doğrudan yükleme
+#   wss://rtc.$DOMAIN       görüntülü/sesli arama (LiveKit; .env'de COMPOSE_PROFILES=calls ile açılır)
 
 x-api-env: &api-env
   ENVIRONMENT: ${ENVIRONMENT:-production}
@@ -20,6 +21,7 @@ x-api-env: &api-env
   S3_BUCKET: photomunity
   CDN_BASE_URL: https://media.${DOMAIN}/photomunity
   TRUST_PROXY_HEADERS: "true"
+  LIVEKIT_URL: wss://rtc.${DOMAIN}
 
 services:
   caddy:
@@ -136,6 +138,22 @@ services:
       ANDROID_CERT_SHA256: ${ANDROID_CERT_SHA256:-}
     depends_on:
       api: { condition: service_healthy }
+
+  livekit:
+    # Görüntülü/sesli arama medya sunucusu. Yalnızca .env'de COMPOSE_PROFILES=calls ve
+    # LIVEKIT_API_KEY / LIVEKIT_API_SECRET varsa çalışır. Sinyal (WebSocket) Caddy üzerinden rtc.$DOMAIN;
+    # medya doğrudan: 7881/tcp ve 50000-50100/udp (Docker yayınladığı için ayrıca güvenlik duvarı kuralı gerekmez).
+    image: livekit/livekit-server:v1.8.4
+    profiles: ["calls"]
+    restart: unless-stopped
+    command: ["--config", "/etc/livekit.yaml"]
+    environment:
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:-}: ${LIVEKIT_API_SECRET:-}"
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+    ports:
+      - "7881:7881/tcp"
+      - "50000-50100:50000-50100/udp"
 
   backup:
     # Günlük veritabanı yedeği: ./backups altında, 14 günden eski olanlar silinir.
