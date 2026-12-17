@@ -1,6 +1,6 @@
 part of 'messages_screens.dart';
 
-// Grup sohbetleri: Gruplar sekmesi (davetler + gruplar), yeni grup, grup bilgisi.
+// Grup sohbetleri: davet kartı (istekler ekranı), yeni grup, grup bilgisi.
 // Grup sohbetinin kendisi ChatScreen(groupId: …) ile aynı baloncukları ve yazma alanını kullanır.
 
 /// Sistem mesajının metni ("Ayşe gruba katıldı"). İşlemi yapan sensen fiil ikinci tekil şahısla çekilir.
@@ -69,20 +69,37 @@ class GroupAvatarBox extends StatelessWidget {
 
 /// Ortada duran sistem mesajı.
 class _SystemLine extends StatelessWidget {
-  const _SystemLine({required this.text});
+  const _SystemLine({required this.text, this.onTap});
   final String text;
+
+  /// "X bir mesajı sabitledi": dokununca o mesaja gidilir.
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final pill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(color: p.surface2, borderRadius: BorderRadius.circular(Radii.pill)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (onTap != null) ...[
+            Icon(LucideIcons.pin, size: 12, color: p.inkMuted),
+            const SizedBox(width: 5),
+          ],
+          Flexible(
+            child: Text(text, textAlign: TextAlign.center, style: font(12.5, height: 1.35, color: p.inkMuted)),
+          ),
+        ],
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 24),
       child: Center(
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(color: p.surface2, borderRadius: BorderRadius.circular(Radii.pill)),
-          child: Text(text, textAlign: TextAlign.center, style: font(12.5, height: 1.35, color: p.inkMuted)),
-        ),
+        child: onTap == null
+            ? pill
+            : Semantics(button: true, child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: pill)),
       ),
     );
   }
@@ -136,106 +153,7 @@ class _SenderRow extends StatelessWidget {
   }
 }
 
-// ================================================================ Gruplar sekmesi
-
-class _GroupsTab extends ConsumerWidget {
-  const _GroupsTab();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final t = L10n.of(context);
-    final p = context.palette;
-    final me = ref.watch(authProvider).asData?.value;
-    final groups = ref.watch(groupsProvider);
-    final invites = ref.watch(groupInvitesProvider).asData?.value ?? const <ChatGroup>[];
-    final locale = t.locale.languageCode;
-    Future<void> refresh() async {
-      ref.invalidate(groupsProvider);
-      ref.invalidate(groupInvitesProvider);
-      ref.invalidate(messageUnreadProvider);
-    }
-
-    return RefreshIndicator(
-      onRefresh: refresh,
-      child: ListView(
-        padding: const EdgeInsets.only(bottom: 24),
-        children: [
-          ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            onTap: () => context.push('/messages/groups/new'),
-            leading: Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(48 * 0.3)),
-              child: Icon(LucideIcons.plus, color: p.accentInk),
-            ),
-            title: Text(t('groups.new'), style: font(15.5, weight: 700, color: p.ink)),
-            subtitle: Text(t('groups.new_sub'), style: font(13, color: p.inkMuted)),
-          ),
-          if (invites.isNotEmpty) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-              child: Text(t('groups.invites', {'count': invites.length}), style: font(14, weight: 700, color: p.inkMuted)),
-            ),
-            for (final g in invites) _InviteCard(g: g),
-          ],
-          Divider(color: p.line, height: 20),
-          switch (groups) {
-            AsyncData(:final value) when value.isEmpty => Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(t('groups.empty'), style: font(15, height: 1.5, color: p.inkMuted)),
-            ),
-            AsyncData(:final value) => Column(
-              children: [
-                for (final g in value)
-                  ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    onTap: () => context.push('/messages/groups/${g.id}'),
-                    leading: GroupAvatar(group: g),
-                    title: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            g.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: font(15.5, weight: g.unread > 0 ? 700 : 500, color: p.ink),
-                          ),
-                        ),
-                        if (g.muted) ...[
-                          Icon(LucideIcons.bellOff, size: 14, color: p.inkSubtle),
-                          const SizedBox(width: 6),
-                        ],
-                        Text(relativeTime(g.lastMessageAt, locale), style: font(12, color: p.inkMuted)),
-                      ],
-                    ),
-                    subtitle: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            g.lastMessage == null
-                                ? t('groups.members_count', {'count': g.memberCount})
-                                : messagePreview(t, g.lastMessage!, me?.id, group: true),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: font(13.5, color: g.unread > 0 ? p.ink : p.inkMuted),
-                          ),
-                        ),
-                        if (g.unread > 0)
-                          Badge(backgroundColor: p.accent, textColor: p.accentInk, label: Text('${g.unread}')),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-            AsyncError(:final error) => ErrorView(error: error, onRetry: refresh),
-            _ => const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
-          },
-        ],
-      ),
-    );
-  }
-}
+// ================================================================ Grup davetleri
 
 /// Bekleyen davet: kim davet etti, kaç üye; Kabul et / Reddet.
 class _InviteCard extends ConsumerStatefulWidget {

@@ -1,4 +1,5 @@
 // Backend şemalarının (app/schemas.py) Dart karşılıkları.
+import 'dart:typed_data';
 
 T? _opt<T>(Object? v) => v as T?;
 double? _d(Object? v) => (v as num?)?.toDouble();
@@ -484,10 +485,10 @@ class AppNotification {
 String routeFor(Map<String, String> data, {String? photoId, String? username, String? type}) {
   final link = data['link'];
   if (link != null && link.startsWith('/')) return link; // yönetim duyurusu
-  // Grup sohbetleri: davet → davetler (Gruplar sekmesi), yeni mesaj → o grup
+  // Grup sohbetleri: davet → istekler ekranı (grup davetleri), yeni mesaj → o grup
   final group = data['group_id'];
   final kind = type ?? data['type'];
-  if (kind == 'group_invite') return '/messages?tab=groups';
+  if (kind == 'group_invite') return '/messages?tab=requests';
   if (group != null) return '/messages/groups/$group';
   final contest = data['contest_id'];
   final community = data['community_slug'];
@@ -872,8 +873,12 @@ class SystemEvent {
       actor = j['actor'] == null ? null : UserCard.fromJson(j['actor'] as Map<String, dynamic>),
       target = j['target'] == null ? null : UserCard.fromJson(j['target'] as Map<String, dynamic>),
       name = _opt(j['name']),
+      messageId = _opt(j['message_id']),
       call = j['call'] == null ? null : CallSummary.fromJson(j['call'] as Map<String, dynamic>);
   final String code;
+
+  /// pinned / unpinned: sabitlenen (sabitlemesi kaldırılan) mesaj.
+  final String? messageId;
 
   /// code == 'call': birebir sohbetteki arama kaydı (actor = arayan).
   final CallSummary? call;
@@ -962,7 +967,8 @@ class ChatMessage {
       createdAt = _dt(j['created_at']),
       editedAt = j['edited_at'] == null ? null : _dt(j['edited_at']),
       sendState = null,
-      payload = null;
+      payload = null,
+      localImage = null;
 
   /// Gönder'e basınca hemen sohbete düşen yerel mesaj; sunucu yanıtı gelince gerçeğiyle değişir.
   ChatMessage.pending({
@@ -975,7 +981,12 @@ class ChatMessage {
     this.body,
     this.gif,
     this.replyTo,
-  }) : kind = gif != null ? 'gif' : 'text',
+    this.localImage,
+  }) : kind = gif != null
+           ? 'gif'
+           : localImage != null
+           ? 'image'
+           : 'text',
        system = null,
        photo = null,
        location = null,
@@ -994,8 +1005,11 @@ class ChatMessage {
     bool editBody = false,
     String? body,
     DateTime? editedAt,
+    Map<String, dynamic>? payload,
+    LocalImage? localImage,
   }) : sendState = keepState ? m.sendState : state,
-      payload = m.payload,
+      payload = payload ?? m.payload,
+      localImage = localImage ?? m.localImage,
       id = m.id,
       conversationId = m.conversationId,
       groupId = m.groupId,
@@ -1016,6 +1030,12 @@ class ChatMessage {
   ChatMessage withReplyTo(MessageQuote q) => ChatMessage._copy(this, reactions, replyTo: q);
   ChatMessage withSendState(String? state) => ChatMessage._copy(this, reactions, state: state, keepState: false);
 
+  /// Yerel mesajın gövdesi değişti (ör. görsel yüklendi: `image_key` eklendi).
+  ChatMessage withPayload(Map<String, dynamic> payload) => ChatMessage._copy(this, reactions, payload: payload);
+
+  /// Yerel görselin yükleme ilerlemesi.
+  ChatMessage withLocalImage(LocalImage image) => ChatMessage._copy(this, reactions, localImage: image);
+
   /// Düzenlemenin iyimser kopyası (sunucu yanıtı gelince gerçeğiyle değişir).
   ChatMessage withEditedBody(String? body) =>
       ChatMessage._copy(this, reactions, editBody: true, body: body, editedAt: DateTime.now());
@@ -1034,7 +1054,7 @@ class ChatMessage {
       (now ?? DateTime.now()).difference(createdAt) < editWindow;
 
   /// Metin dışında içeriği var mı (varsa açıklaması boşaltılabilir).
-  bool get hasAttachment => photo != null || image != null || gif != null || location != null;
+  bool get hasAttachment => photo != null || image != null || gif != null || location != null || localImage != null;
 
   /// null: gönderildi · 'sending': gidiyor · 'failed': gidemedi (yeniden denenebilir)
   final String? sendState;
@@ -1042,6 +1062,23 @@ class ChatMessage {
   /// Yerel mesajın yeniden denemede kullanılacak gövdesi.
   final Map<String, dynamic>? payload;
   bool get isLocal => sendState != null;
+
+  /// Henüz gönderilmemiş (yüklenen) görsel: telefondaki baytlar, boyutlar ve yükleme ilerlemesi.
+  final LocalImage? localImage;
+
+  /// Sunucudan gelen [m], gönderilmekte olan bu yerel mesajın kendisi mi? (WebSocket yankısı HTTP yanıtından
+  /// önce düşerse ya da yeniden bağlanınca eşitlenen sayfada gelirse.) Yalnız isteği yola çıkmış yerel mesajlar
+  /// eşleşir; görsel henüz yükleniyorsa (`image_key` yok) eşleşmez.
+  bool isEchoedBy(ChatMessage m) {
+    if (sendState != 'sending' || senderId != m.senderId || m.isSystem || m.isLocal) return false;
+    final p = payload ?? const <String, dynamic>{};
+    if (p['reply_to_id'] != m.replyTo?.id) return false;
+    if (localImage != null || p.containsKey('image_key')) {
+      return p.containsKey('image_key') && m.image != null && m.body == null;
+    }
+    if (m.image != null || m.photo != null || m.location != null) return false;
+    return body == m.body && gif?.id == m.gif?.id;
+  }
 
   final String id;
 
@@ -1077,7 +1114,43 @@ class ChatMessage {
 
   /// Moderasyonla içeriği kaldırılmış mesaj.
   bool get removed =>
-      !isSystem && body == null && photo == null && location == null && image == null && gif == null;
+      !isSystem &&
+      body == null &&
+      photo == null &&
+      location == null &&
+      image == null &&
+      gif == null &&
+      localImage == null;
+}
+
+/// Gönderilmeyi bekleyen görsel. [progress]: 0–1 yükleme ilerlemesi; null: yükleme bitti (mesaj gönderiliyor).
+class LocalImage {
+  const LocalImage({required this.bytes, required this.width, required this.height, this.mime = 'image/jpeg', this.progress = 0});
+  final Uint8List bytes;
+  final int width;
+  final int height;
+  final String mime;
+  final double? progress;
+  double get ratio => width <= 0 || height <= 0 ? 1 : width / height;
+  LocalImage withProgress(double? p) => LocalImage(bytes: bytes, width: width, height: height, mime: mime, progress: p);
+}
+
+/// Sohbetin sabitlenmiş mesajı (`PinnedOut`).
+class PinnedMessage {
+  PinnedMessage.fromJson(Map<String, dynamic> j)
+    : message = ChatMessage.fromJson(j['message'] as Map<String, dynamic>),
+      pinnedBy = j['pinned_by'] == null ? null : UserCard.fromJson(j['pinned_by'] as Map<String, dynamic>),
+      pinnedAt = j['pinned_at'] == null ? DateTime.now() : _dt(j['pinned_at']);
+  PinnedMessage._(this.message, this.pinnedBy, this.pinnedAt);
+
+  static PinnedMessage? maybe(Object? j) => j is Map<String, dynamic> ? PinnedMessage.fromJson(j) : null;
+
+  final ChatMessage message;
+  final UserCard? pinnedBy;
+  final DateTime pinnedAt;
+
+  /// Sabitlenen mesaj düzenlendi.
+  PinnedMessage withMessage(ChatMessage m) => PinnedMessage._(m, pinnedBy, pinnedAt);
 }
 
 class PhotoComment {
@@ -1139,7 +1212,8 @@ class Conversation {
       lastMessageAt = _dt(j['last_message_at']),
       otherLastReadAt = j['other_last_read_at'] == null
           ? null
-          : _dt(j['other_last_read_at']);
+          : _dt(j['other_last_read_at']),
+      pinned = PinnedMessage.maybe(j['pinned']);
   final String id;
   final UserCard other;
   final String status; // request | accepted | declined
@@ -1148,6 +1222,9 @@ class Conversation {
   final int unread;
   final DateTime lastMessageAt;
   final DateTime? otherLastReadAt;
+
+  /// Sabitlenmiş mesaj (yoksa null).
+  final PinnedMessage? pinned;
 }
 
 // ---------------------------------------------------------------- Grup sohbetleri
@@ -1173,6 +1250,7 @@ class ChatGroup {
           ? null
           : ChatMessage.fromJson(j['last_message'] as Map<String, dynamic>),
       unread = j['unread'] as int? ?? 0,
+      pinned = PinnedMessage.maybe(j['pinned']),
       skipped = ((j['skipped'] as List?) ?? const [])
           .map((e) => InviteSkip.fromJson(e as Map<String, dynamic>))
           .toList();
@@ -1191,6 +1269,9 @@ class ChatGroup {
   final List<UserCard> membersPreview;
   final ChatMessage? lastMessage;
   final int unread;
+
+  /// Sabitlenmiş mesaj (yalnız yöneticiler sabitler; davetliye gösterilmez).
+  final PinnedMessage? pinned;
 
   /// Yalnız oluşturma yanıtında: davet edilemeyenler.
   final List<InviteSkip> skipped;

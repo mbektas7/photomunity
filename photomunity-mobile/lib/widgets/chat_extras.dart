@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui show Image, PictureRecorder;
 import 'dart:ui' show ImageByteFormat, ImageFilter, instantiateImageCodec;
 
 import 'package:flutter/material.dart';
@@ -8,8 +9,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:pasteboard/pasteboard.dart';
-import 'package:path_provider/path_provider.dart';
 
+import '../core/api_client.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
 import '../core/theme.dart';
@@ -58,10 +59,14 @@ class QuoteBlock extends StatelessWidget {
     required this.text,
     required this.onDark,
     this.deleted = false,
+    this.onTap,
   });
   final String name;
   final String text;
   final bool onDark;
+
+  /// Dokununca alıntılanan mesaja gidilir.
+  final VoidCallback? onTap;
 
   /// Alıntılanan mesaj herkesten silindi: metin italik ve soluk.
   final bool deleted;
@@ -70,7 +75,7 @@ class QuoteBlock extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final fg = onDark ? p.accentInk : p.ink;
-    return Container(
+    final box = Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
       decoration: BoxDecoration(
@@ -97,6 +102,11 @@ class QuoteBlock extends StatelessWidget {
           ),
         ],
       ),
+    );
+    if (onTap == null) return box;
+    return Semantics(
+      button: true,
+      child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: box),
     );
   }
 }
@@ -154,7 +164,7 @@ class ReactionPills extends StatelessWidget {
 }
 
 /// Uzun basınca: bulanık arka plan, tepki çubuğu, mesaj ve eylem menüsü.
-/// Seçilen eylemi döner: reply, copy, report, select, delete ya da `react:<emoji>`.
+/// Seçilen eylemi döner: reply, edit, copy, pin, unpin, report, select, delete ya da `react:<emoji>`.
 /// [canDelete]: kendi mesajım; "Seç" (çoklu seçim) ve "Sil" (herkesten) görünür.
 Future<String?> showMessageMenu(
   BuildContext context, {
@@ -164,6 +174,8 @@ Future<String?> showMessageMenu(
   String? myReaction,
   bool canDelete = false,
   bool canEdit = false,
+  bool canPin = false,
+  bool pinned = false,
 }) {
   final t = L10n.of(context);
   return showGeneralDialog<String>(
@@ -252,6 +264,12 @@ Future<String?> showMessageMenu(
                         if (canCopy) ...[
                           Divider(height: 1, color: p.line),
                           item('copy', t('messages.copy'), LucideIcons.copy),
+                        ],
+                        if (canPin) ...[
+                          Divider(height: 1, color: p.line),
+                          pinned
+                              ? item('unpin', t('messages.unpin'), LucideIcons.pinOff)
+                              : item('pin', t('messages.pin'), LucideIcons.pin),
                         ],
                         if (!mine) ...[
                           Divider(height: 1, color: p.line),
@@ -350,14 +368,6 @@ Future<String?> showAttachSheet(BuildContext context) {
   );
 }
 
-/// Kameradan ya da galeriden seçilen görseli depoya yükler; mesajda kullanılacak anahtarı döner.
-/// Kırpılmaz; telefonda uzun kenar 2048 px'e küçültülür (sunucu da aynı sınırı uygular).
-Future<String?> pickAndUploadChatImage(WidgetRef ref, ImageSource source) async {
-  final picked = await pickChatImage(source);
-  if (picked == null) return null;
-  return uploadMyImage(ref, picked, 'message');
-}
-
 /// Telefondan görsel seçer (kırpılmaz; uzun kenar en çok 2048 px).
 Future<XFile?> pickChatImage(ImageSource source) => ImagePicker().pickImage(
   source: source,
@@ -367,17 +377,29 @@ Future<XFile?> pickChatImage(ImageSource source) => ImagePicker().pickImage(
 );
 
 /// `/me/images/upload-url` ile yükler ve depolama anahtarını döner. [kind]: message | group.
-Future<String?> uploadMyImage(WidgetRef ref, XFile picked, String kind, {String contentType = 'image/jpeg'}) async {
+/// Görsel önce [prepareChatImage]'den geçer (GIF ve küçük görseller sunucunun kabul edeceği hale getirilir).
+Future<String?> uploadMyImage(WidgetRef ref, XFile picked, String kind) async {
+  final prepared = await prepareChatImage(await picked.readAsBytes());
+  if (prepared == null) throw ApiException(422, 'unsupported_format', '');
+  return uploadImageBytes(ref, prepared, kind);
+}
+
+/// Hazırlanmış görseli doğrudan depolamaya yükler; [onProgress] 0–1 arası ilerleme.
+Future<String?> uploadImageBytes(
+  WidgetRef ref,
+  PreparedImage image,
+  String kind, {
+  void Function(double)? onProgress,
+}) async {
   final api = ref.read(apiProvider);
-  final size = await picked.length();
   final slot = await api.post<Map<String, dynamic>>('/me/images/upload-url', {
     'kind': kind,
-    'content_type': contentType,
-    'size_bytes': size,
+    'content_type': image.mime,
+    'size_bytes': image.bytes.length,
   });
   final fields = (slot['fields'] as Map).map((k, v) => MapEntry('$k', '$v'));
-  final ext = _imageExt[contentType] ?? 'jpg';
-  await api.uploadToStorage(slot['upload_url'] as String, fields, picked.path, 'image.$ext', (_) {});
+  final ext = _imageExt[image.mime] ?? 'jpg';
+  await api.uploadBytesToStorage(slot['upload_url'] as String, fields, image.bytes, 'image.$ext', onProgress ?? (_) {});
   return fields['key'];
 }
 
@@ -390,31 +412,76 @@ String? imageMimeOf(Uint8List b) {
   if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) return 'image/png';
   if (b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46 && b[8] == 0x57 && b[9] == 0x45) return 'image/webp';
   final brand = String.fromCharCodes(b.sublist(4, 12));
-  if (brand.startsWith('ftyphei') || brand.startsWith('ftypmif1') || brand.startsWith('ftyphev')) return 'image/heic';
+  if (brand.startsWith('ftyphei') || brand.startsWith('ftypmif1') || brand.startsWith('ftyphev') ||
+      brand.startsWith('ftypmsf1') || brand.startsWith('ftypavif')) {
+    return brand.startsWith('ftypavif') ? null : 'image/heic';
+  }
   return null;
 }
 
-/// Panodan ya da klavyeden (GIF/çıkartma klavyeleri) gelen görseli sohbet görseli olarak yükler.
-/// GIF gibi desteklenmeyen biçimler PNG'ye çevrilir (ilk kare).
-Future<String?> uploadChatImageBytes(WidgetRef ref, Uint8List bytes) async {
-  var data = bytes;
-  var mime = imageMimeOf(data);
-  if (mime == null) {
-    final codec = await instantiateImageCodec(data);
-    final frame = await codec.getNextFrame();
-    final png = await frame.image.toByteData(format: ImageByteFormat.png);
-    if (png == null) return null;
-    data = png.buffer.asUint8List();
-    mime = 'image/png';
-  }
-  final dir = await getTemporaryDirectory();
-  final file = File('${dir.path}/paste_${DateTime.now().microsecondsSinceEpoch}.${_imageExt[mime]}');
-  await file.writeAsBytes(data, flush: true);
+/// Yüklemeye hazır görsel: baytlar, gerçek türü ve (EXIF yönü uygulanmış) boyutları. Boyut çözülemediyse 0.
+class PreparedImage {
+  const PreparedImage(this.bytes, this.mime, this.width, this.height);
+  final Uint8List bytes;
+  final String mime;
+  final int width;
+  final int height;
+  LocalImage toLocal() => LocalImage(bytes: bytes, width: width, height: height, mime: mime);
+}
+
+/// Sunucunun görsel sınırları (app/services/profile_images.py: kısa kenar değil uzun kenar en az 400 px;
+/// JPEG/PNG/WebP/HEIC; 15 MB).
+const chatImageMinEdge = 400;
+const chatImageMaxEdge = 2048;
+const chatImageMaxBytes = 14 * 1024 * 1024;
+
+/// Görseli sunucunun kabul edeceği hale getirir:
+/// - GIF gibi desteklenmeyen biçimler PNG'ye çevrilir (ilk kare),
+/// - uzun kenarı 400 px'ten küçük görseller (klavye çıkartmaları, küçük ekran görüntüleri) büyütülür; yoksa
+///   sunucu `image_too_small` ile reddeder,
+/// - çok büyük dosyalar 2048 px'e küçültülür,
+/// - [flatten] ise saydam PNG/WebP (çıkartma) beyaz zemine oturtulur; sunucu RGB'ye çevirirken saydam yerler
+///   siyah olmasın.
+/// Hiç çözülemeyen ve türü tanınmayan veride null döner.
+Future<PreparedImage?> prepareChatImage(Uint8List input, {bool flatten = false}) async {
+  final mime = imageMimeOf(input);
+  ui.Image? decoded;
   try {
-    return await uploadMyImage(ref, XFile(file.path), 'message', contentType: mime);
-  } finally {
-    unawaited(file.delete().catchError((_) => file));
+    final codec = await instantiateImageCodec(input);
+    decoded = (await codec.getNextFrame()).image;
+  } catch (_) {
+    // Telefon çözemedi (ör. Android'de HEIC): türü biliniyorsa olduğu gibi gönderilir, sunucu çözer
+    return mime == null ? null : PreparedImage(input, mime, 0, 0);
   }
+  final w = decoded.width, h = decoded.height;
+  final long = w > h ? w : h;
+  final alpha = mime == 'image/png' || mime == 'image/webp';
+  final reencode = mime == null ||
+      long < chatImageMinEdge ||
+      input.length > chatImageMaxBytes ||
+      (flatten && alpha && long <= 1024);
+  if (!reencode) {
+    decoded.dispose();
+    return PreparedImage(input, mime, w, h);
+  }
+  final target = long < chatImageMinEdge ? chatImageMinEdge : (long > chatImageMaxEdge ? chatImageMaxEdge : long);
+  final scale = target / long;
+  final tw = (w * scale).round().clamp(1, 100000), th = (h * scale).round().clamp(1, 100000);
+  final rec = ui.PictureRecorder();
+  final canvas = Canvas(rec);
+  if (flatten || mime == null) canvas.drawRect(Rect.fromLTWH(0, 0, tw.toDouble(), th.toDouble()), Paint()..color = Colors.white);
+  canvas.drawImageRect(
+    decoded,
+    Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+    Rect.fromLTWH(0, 0, tw.toDouble(), th.toDouble()),
+    Paint()..filterQuality = FilterQuality.high,
+  );
+  final out = await rec.endRecording().toImage(tw, th);
+  decoded.dispose();
+  final png = await out.toByteData(format: ImageByteFormat.png);
+  out.dispose();
+  if (png == null) return null;
+  return PreparedImage(png.buffer.asUint8List(), 'image/png', tw, th);
 }
 
 /// Panoda görsel var mı (içeriği okumadan; iOS'ta "yapıştırma izni" sorulmaz).

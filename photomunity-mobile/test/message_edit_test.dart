@@ -339,7 +339,7 @@ void main() {
   });
 
   testWidgets('grupta düzenlenen mesaj ve İngilizce etiket', (tester) async {
-    await open(
+    final api = await open(
       tester,
       [
         _msg('g1m1', 'u2', 'Good morning everyone', minutesAgo: 10, edited: true, groupId: 'g1'),
@@ -355,6 +355,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Edit message'), findsOneWidget);
     await shot(tester, 'group_edit_banner_en');
+    await tester.enterText(find.byType(TextField), 'Morning! Ready at 8');
+    await tester.tap(find.byTooltip('Save'));
+    await settle(tester);
+    expect(api.patches.single.path, '/groups/g1/messages/g1m2');
+    expect(find.text('Morning! Ready at 8'), findsOneWidget);
   });
 
   test('canEdit: yalnız kendi, gönderilmiş, metinli ve 15 dakikadan yeni mesaj', () {

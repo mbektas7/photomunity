@@ -71,6 +71,9 @@ class ApiClient {
   }
 
   final Dio dio;
+
+  /// Depolamaya (presigned POST) doğrudan yükleme; API'nin token ve hata ara katmanları olmadan.
+  final Dio storage = Dio(BaseOptions(connectTimeout: const Duration(seconds: 20), sendTimeout: const Duration(minutes: 2)));
   final TokenStore tokens;
   final String Function() localeCode;
   final void Function()? onSessionExpired;
@@ -136,8 +139,10 @@ class ApiClient {
 
   Future<T> get<T>(String path, {Map<String, dynamic>? query}) =>
       _wrap(() => dio.get(path, queryParameters: query));
-  Future<T> post<T>(String path, [Object? body]) =>
-      _wrap(() => dio.post(path, data: body));
+  /// [receiveTimeout]: uzun süren uçlar için (ör. görselli mesaj: sunucu görseli işleyip denetler).
+  Future<T> post<T>(String path, [Object? body, Duration? receiveTimeout]) => _wrap(
+    () => dio.post(path, data: body, options: receiveTimeout == null ? null : Options(receiveTimeout: receiveTimeout)),
+  );
   Future<T> patch<T>(String path, [Object? body]) =>
       _wrap(() => dio.patch(path, data: body));
   Future<T> put<T>(String path, [Object? body]) =>
@@ -159,6 +164,25 @@ class ApiClient {
       return res.data as T;
     } catch (e) {
       throw ApiException.from(e);
+    }
+  }
+
+  /// Bellekteki baytları presigned POST ile depolamaya yükler (sohbet görselleri). Bağlantı kurulamazsa ya da
+  /// 2 dakikada bitmezse `upload_failed` fırlatır.
+  Future<void> uploadBytesToStorage(
+    String url,
+    Map<String, String> fields,
+    List<int> bytes,
+    String filename,
+    void Function(double) onProgress,
+  ) async {
+    final form = FormData.fromMap({...fields, 'file': MultipartFile.fromBytes(bytes, filename: filename)});
+    try {
+      await storage.post(url, data: form, onSendProgress: (sent, total) {
+            if (total > 0) onProgress(sent / total);
+          });
+    } catch (e) {
+      throw ApiException(0, 'upload_failed', '');
     }
   }
 

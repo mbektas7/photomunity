@@ -438,7 +438,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/messages',
         parentNavigatorKey: _rootKey,
-        // ?tab=groups (grup daveti bildirimi): yalnız sorgusu farklı rotalar ayrı ekran olsun
+        // Tek liste (sohbetler + gruplar). ?tab=requests: istekler ekranı (mesaj istekleri + grup davetleri);
+        // eski ?tab=groups / ?tab=inbox bağlantıları listeyi açar. Yalnız sorgusu farklı rotalar ayrı ekran olsun
         builder: (_, s) => ModuleIntro(
           module: 'messages',
           child: ConversationsScreen(key: ValueKey(s.uri.toString()), tab: s.uri.queryParameters['tab']),
@@ -464,6 +465,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/messages/groups/:gid/info',
         parentNavigatorKey: _rootKey,
         builder: (_, s) => GroupInfoScreen(id: s.pathParameters['gid']!),
+      ),
+      GoRoute(
+        path: '/messages/new',
+        parentNavigatorKey: _rootKey,
+        builder: (_, _) => const NewMessageScreen(),
       ),
       GoRoute(
         path: '/messages/new/:username',

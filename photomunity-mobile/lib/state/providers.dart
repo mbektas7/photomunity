@@ -637,6 +637,12 @@ final realtimeProvider = Provider<RealtimeService>((ref) {
       }
       ref.invalidate(conversationsProvider);
       ref.invalidate(conversationProvider(cid));
+    } else if (type == 'pinned' && cid != null) {
+      // Sabitlenen mesaj değişti: açık sohbetin şeridi hemen, ayrıntı ve liste arka planda tazelenir
+      if (ref.read(pinnedProvider(cid).exists)) {
+        ref.read(pinnedProvider(cid).notifier).set(PinnedMessage.maybe(e['pinned']));
+      }
+      ref.invalidate(conversationProvider(cid));
     } else if (type == 'messages_deleted' && cid != null) {
       // Mesajlar herkesten silindi: açık sohbetten çıkar, listedeki önizlemeyi ve sayaçları tazele
       if (MessagesController.open.contains(cid)) {
@@ -683,6 +689,11 @@ void _groupEvent(Ref ref, String? type, String gid, Map<String, dynamic> e) {
       ref.invalidate(messageUnreadProvider);
       // Üyelik ya da ad/fotoğraf değişikliğini anlatan sistem mesajı: grup bilgisini tazele
       if (m.isSystem) refreshGroup();
+    case 'group_pinned':
+      if (ref.read(pinnedProvider(key).exists)) {
+        ref.read(pinnedProvider(key).notifier).set(PinnedMessage.maybe(e['pinned']));
+      }
+      ref.invalidate(groupProvider(gid));
     case 'group_message_edited':
       if (open && e['message'] is Map) {
         ref
@@ -821,14 +832,23 @@ class MessagesController extends Notifier<MessagesState> {
           .read(apiProvider)
           .get<Map<String, dynamic>>('${threadPath(conversationId)}/messages');
       if (!ref.mounted) return;
-      final have = {for (final m in state.items) m.id};
-      final fresh = (res['items'] as List)
-          .map((e) => ChatMessage.fromJson(e as Map<String, dynamic>))
-          .where((m) => !have.contains(m.id))
-          .toList();
-      if (fresh.isEmpty) return;
-      final items = [...state.items, ...fresh]
-        ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      final latest = (res['items'] as List).map((e) => ChatMessage.fromJson(e as Map<String, dynamic>));
+      final items = [...state.items];
+      var changed = false;
+      for (final m in latest) {
+        if (items.any((x) => x.id == m.id)) continue;
+        changed = true;
+        // Kopukken gönderdiğimiz mesajın yerel kopyası varsa gerçeğiyle değişir (çift baloncuk olmasın)
+        final i = items.indexWhere((x) => x.isEchoedBy(m));
+        if (i >= 0) {
+          _carryLocalImage(items[i], m);
+          items[i] = m;
+        } else {
+          items.add(m);
+        }
+      }
+      if (!changed) return;
+      items.sort((a, b) => a.createdAt.compareTo(b.createdAt));
       state = MessagesState(
         items: items,
         cursor: state.cursor,
@@ -837,8 +857,28 @@ class MessagesController extends Notifier<MessagesState> {
     } catch (_) {}
   }
 
-  Future<void> loadOlder() async {
-    if (state.done || (state.loading && state.items.isNotEmpty)) return;
+  /// Süren eski sayfa yüklemesi (aynı anda tek istek; bekleyenler aynı işi bekler).
+  Future<void>? _older;
+
+  Future<void> loadOlder() {
+    if (state.done) return Future.value();
+    return _older ??= _loadOlder().whenComplete(() => _older = null);
+  }
+
+  /// [id] yüklenene dek eski sayfaları çeker (en çok [maxPages] sayfa). Mesaj bellekteyse true.
+  Future<bool> loadUntil(String id, {int maxPages = 20}) async {
+    for (var i = 0; ; i++) {
+      if (!ref.mounted) return false;
+      if (state.items.any((m) => m.id == id)) return true;
+      if (state.done || i >= maxPages) return false;
+      final before = state.items.length;
+      await loadOlder();
+      // Hata ya da boş sayfa: sonsuz döngüye girmesin
+      if (ref.mounted && state.items.length == before && !state.done) return false;
+    }
+  }
+
+  Future<void> _loadOlder() async {
     state = MessagesState(
       items: state.items,
       cursor: state.cursor,
@@ -856,13 +896,21 @@ class MessagesController extends Notifier<MessagesState> {
           .map((e) => ChatMessage.fromJson(e as Map<String, dynamic>))
           .toList();
       final next = res['next_cursor'] as String?;
-      // Yükleme sürerken gelen (gönderdiğimiz ya da WebSocket'ten düşen) mesajlar ilk sayfada da olabilir
-      final have = {for (final m in state.items) m.id};
-      state = MessagesState(
-        items: [...older.where((m) => !have.contains(m.id)), ...state.items],
-        cursor: next,
-        done: next == null,
-      );
+      // Yükleme sürerken gelen (gönderdiğimiz ya da WebSocket'ten düşen) mesajlar ilk sayfada da olabilir;
+      // bekleyen yerel kopyası olanlar onun yerine geçer
+      final items = [...state.items];
+      final fresh = <ChatMessage>[];
+      for (final m in older) {
+        if (items.any((x) => x.id == m.id)) continue;
+        final i = items.indexWhere((x) => x.isEchoedBy(m));
+        if (i >= 0) {
+          _carryLocalImage(items[i], m);
+          items[i] = m;
+        } else {
+          fresh.add(m);
+        }
+      }
+      state = MessagesState(items: [...fresh, ...items], cursor: next, done: next == null);
     } catch (_) {
       if (ref.mounted) {
         state = MessagesState(items: state.items, cursor: state.cursor);
@@ -915,9 +963,54 @@ class MessagesController extends Notifier<MessagesState> {
   /// Kendi mesajımızın yankısı yanıt gelmeden düşerse bekleyen yerel kopyanın yerine geçer.
   void receive(ChatMessage m) {
     if (!ref.mounted || state.items.any((x) => x.id == m.id)) return;
-    final i = state.items.indexWhere((x) =>
-        x.sendState == 'sending' && x.senderId == m.senderId && x.body == m.body && x.gif?.id == m.gif?.id);
-    _set(i < 0 ? [...state.items, m] : [...state.items]..[i] = m);
+    final i = state.items.indexWhere((x) => x.isEchoedBy(m));
+    final items = [...state.items];
+    if (i < 0) {
+      items.add(m);
+    } else {
+      // Not: eskiden `i < 0 ? [...a, m] : [...a]..[i] = m` yazılıydı; `..` koşullu ifadenin tamamına uygulandığı
+      // için eşleşme yokken (başkasının mesajı, görselin yankısı) `[-1] = m` RangeError fırlatıyordu.
+      _carryLocalImage(items[i], m);
+      items[i] = m;
+    }
+    _set(items);
+  }
+
+  /// Yerel görselin baytları gerçek mesajın kimliğiyle saklanır: ağdan inene dek aynı kare görünür (titreme olmaz).
+  static void _carryLocalImage(ChatMessage local, ChatMessage real) {
+    final img = local.localImage;
+    if (img != null && real.image != null) ChatImageCache.put(real.id, img);
+  }
+
+  /// Yerel mesajı değiştirir (yükleme ilerlemesi, `image_key`, durum).
+  void updateLocal(String localId, ChatMessage Function(ChatMessage) update) {
+    if (!ref.mounted) return;
+    final i = state.items.indexWhere((x) => x.id == localId);
+    if (i < 0) return;
+    _set([...state.items]..[i] = update(state.items[i]));
+  }
+
+  /// Sonucu bilinmeyen (zaman aşımı, bağlantı koptu) bir gönderimden sonra: mesaj aslında sunucuya ulaştıysa
+  /// en yeni sayfada bulunur ve yerel kopyanın yerine geçer. Bulunduysa true (yeniden göndermeye gerek yok).
+  Future<bool> settleLocal(String localId) async {
+    final local = state.items.where((x) => x.id == localId).firstOrNull;
+    if (local == null) return true;
+    try {
+      final res = await ref.read(apiProvider).get<Map<String, dynamic>>('${threadPath(conversationId)}/messages');
+      if (!ref.mounted) return false;
+      final have = {for (final m in state.items) m.id};
+      final probe = local.withSendState('sending');
+      final since = local.createdAt.subtract(const Duration(minutes: 2));
+      final hit = (res['items'] as List)
+          .map((e) => ChatMessage.fromJson(e as Map<String, dynamic>))
+          .where((m) => !have.contains(m.id) && !m.createdAt.isBefore(since) && probe.isEchoedBy(m))
+          .firstOrNull;
+      if (hit == null) return false;
+      resolveLocal(localId, hit);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   void _set(List<ChatMessage> items) => state = MessagesState(
@@ -932,6 +1025,8 @@ class MessagesController extends Notifier<MessagesState> {
   /// Sunucu yanıtı: yerel kopya gerçek mesajla değişir (yankı önce geldiyse yerel kopya silinir).
   void resolveLocal(String localId, ChatMessage real) {
     if (!ref.mounted) return;
+    final local = state.items.where((x) => x.id == localId).firstOrNull;
+    if (local != null) _carryLocalImage(local, real);
     final hasReal = state.items.any((x) => x.id == real.id);
     _set([
       for (final x in state.items)
@@ -955,6 +1050,7 @@ class MessagesController extends Notifier<MessagesState> {
     if (!ref.mounted) return;
     final gone = ids.toSet();
     if (gone.isEmpty) return;
+    if (ref.read(pinnedProvider(conversationId).exists)) ref.read(pinnedProvider(conversationId).notifier).onDeleted(gone);
     _set([
       for (final x in state.items)
         if (!gone.contains(x.id))
@@ -968,6 +1064,7 @@ class MessagesController extends Notifier<MessagesState> {
   /// onu alıntılayan mesajların alıntı önizlemesi de güncellenir.
   void replaceMessage(ChatMessage m) {
     if (!ref.mounted) return;
+    if (ref.read(pinnedProvider(conversationId).exists)) ref.read(pinnedProvider(conversationId).notifier).onEdited(m);
     _set([
       for (final x in state.items)
         if (x.id == m.id)
@@ -1032,6 +1129,56 @@ class MessagesController extends Notifier<MessagesState> {
         _set([...state.items, ...back]..sort((a, b) => a.createdAt.compareTo(b.createdAt)));
       }
       rethrow;
+    }
+  }
+}
+
+/// Sohbetin sabitlenmiş mesajı. Sunucudaki değer sohbet/grup ayrıntısından gelir (yeniden yüklenince tazelenir);
+/// gerçek zamanlı olaylar, kendi sabitleme işlemlerimiz, düzenleme ve silme onu hemen günceller.
+final pinnedProvider = NotifierProvider.autoDispose.family<PinnedController, PinnedMessage?, String>(PinnedController.new);
+
+class PinnedController extends Notifier<PinnedMessage?> {
+  PinnedController(this.threadKey);
+  final String threadKey;
+
+  @override
+  PinnedMessage? build() => threadKey.startsWith('g:')
+      ? ref.watch(groupProvider(threadKey.substring(2))).value?.pinned
+      : ref.watch(conversationProvider(threadKey)).value?.pinned;
+
+  void set(PinnedMessage? p) => state = p;
+
+  void onEdited(ChatMessage m) {
+    final p = state;
+    if (p != null && p.message.id == m.id) state = p.withMessage(m);
+  }
+
+  void onDeleted(Set<String> ids) {
+    if (ids.contains(state?.message.id)) state = null;
+  }
+
+  /// Sabitler ([messageId]) ya da sabitlemeyi kaldırır (null). Sunucunun yanıtındaki değer geçerli olur.
+  Future<void> pin(String? messageId) async {
+    final api = ref.read(apiProvider);
+    final path = '${threadPath(threadKey)}/pin';
+    final res = messageId == null
+        ? await api.delete<Map<String, dynamic>?>(path)
+        : await api.put<Map<String, dynamic>?>(path, {'message_id': messageId});
+    if (!ref.mounted) return;
+    state = res == null ? (messageId == null ? null : state) : PinnedMessage.maybe(res['pinned']);
+  }
+}
+
+/// Gönderilen görselin telefondaki baytları (gerçek mesaj kimliğiyle): ağ görseli inene dek yer tutucu olarak
+/// çizilir; böylece yerel önizleme sunucudaki kopyayla değişirken boşluk/titreme olmaz. Son 30 görsel tutulur.
+class ChatImageCache {
+  static final _items = <String, LocalImage>{};
+  static LocalImage? of(String messageId) => _items[messageId];
+  static void put(String messageId, LocalImage image) {
+    _items.remove(messageId);
+    _items[messageId] = image.withProgress(null);
+    while (_items.length > 30) {
+      _items.remove(_items.keys.first);
     }
   }
 }

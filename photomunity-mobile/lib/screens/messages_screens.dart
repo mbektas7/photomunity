@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -58,123 +59,152 @@ class MessagesButton extends ConsumerWidget {
   }
 }
 
+/// Mesajlar: birebir sohbetler ve gruplar tek listede, son etkinliğe göre. En üstte bekleyen mesaj istekleri ve
+/// grup davetleri için tek bir "İstekler" satırı. Eski `?tab=` bağlantıları: `requests` (ve davet bildirimi)
+/// istekler ekranını, diğerleri listeyi açar.
 class ConversationsScreen extends ConsumerWidget {
   const ConversationsScreen({super.key, this.tab});
 
-  /// Açılış sekmesi: `groups` ya da `requests` (bildirimden gelince).
+  /// `requests`: istekler ekranı (mesaj istekleri + grup davetleri). `groups`/`inbox`: tek liste.
   final String? tab;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (tab == 'requests') return const _RequestsScreen();
+    final t = L10n.of(context);
+    final p = context.palette;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(t('messages.title')),
+        actions: [
+          IconButton(
+            tooltip: t('groups.new'),
+            onPressed: () => context.push('/messages/groups/new'),
+            icon: const Icon(LucideIcons.usersRound),
+          ),
+          const IntroButton(module: 'messages'),
+          const SizedBox(width: 12),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton(
+        tooltip: t('messages.new_message'),
+        backgroundColor: p.accent,
+        foregroundColor: p.accentInk,
+        elevation: 0,
+        focusElevation: 0,
+        hoverElevation: 0,
+        highlightElevation: 0,
+        shape: const CircleBorder(),
+        onPressed: () => context.push('/messages/new'),
+        child: const Icon(LucideIcons.squarePen),
+      ),
+      body: const _InboxList(),
+    );
+  }
+}
+
+/// Listedeki bir satır: birebir sohbet ya da grup.
+typedef _Thread = ({DateTime at, Conversation? c, ChatGroup? g});
+
+class _InboxList extends ConsumerWidget {
+  const _InboxList();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = L10n.of(context);
     final p = context.palette;
-    final unread = ref.watch(messageUnreadProvider).asData?.value;
-    final requests = unread?.requests ?? 0;
-    final groups = (unread?.groups ?? 0) + (unread?.groupInvites ?? 0);
-    return DefaultTabController(
-      length: 3,
-      initialIndex: switch (tab) {
-        'groups' => 1,
-        'requests' => 2,
-        _ => 0,
-      },
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(t('messages.title')),
-          actions: [
-            IconButton(
-              tooltip: t('groups.new'),
-              onPressed: () => context.push('/messages/groups/new'),
-              icon: const Icon(LucideIcons.usersRound),
-            ),
-            const IntroButton(module: 'messages'),
-            const SizedBox(width: 12),
-          ],
-          bottom: TabBar(
-            labelStyle: font(15, weight: 600),
-            labelColor: p.ink,
-            unselectedLabelColor: p.inkMuted,
-            indicatorColor: p.ink,
-            labelPadding: const EdgeInsets.symmetric(horizontal: 8),
-            tabs: [
-              Tab(text: t('messages.inbox')),
-              Tab(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(t('groups.tab')),
-                    if (groups > 0) ...[
-                      const SizedBox(width: 6),
-                      Badge(backgroundColor: p.accent, textColor: p.accentInk, label: Text('$groups')),
-                    ],
-                  ],
-                ),
-              ),
-              Tab(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(t('messages.requests')),
-                    if (requests > 0) ...[
-                      const SizedBox(width: 6),
-                      Badge(backgroundColor: p.accent, textColor: p.accentInk, label: Text('$requests')),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        body: const TabBarView(
-          children: [
-            _List(folder: 'inbox'),
-            _GroupsTab(),
-            _List(folder: 'requests'),
-          ],
-        ),
+    final convs = ref.watch(conversationsProvider('inbox'));
+    final groups = ref.watch(groupsProvider);
+    Future<void> refresh() async {
+      ref.invalidate(conversationsProvider);
+      ref.invalidate(groupsProvider);
+      ref.invalidate(groupInvitesProvider);
+      ref.invalidate(messageUnreadProvider);
+    }
+
+    // İkisinden biri hata verse de diğeri gösterilir; ikisi de yoksa hata
+    if (!convs.hasValue && !groups.hasValue) {
+      final error = convs.error ?? groups.error;
+      if (error != null) return ErrorView(error: error, onRetry: refresh);
+      return const Center(child: CircularProgressIndicator());
+    }
+    final threads = <_Thread>[
+      for (final c in convs.value ?? const <Conversation>[]) (at: c.lastMessageAt, c: c, g: null),
+      for (final g in groups.value ?? const <ChatGroup>[]) (at: g.lastMessageAt, c: null, g: g),
+    ]..sort((a, b) => b.at.compareTo(a.at));
+    final stillLoading = !convs.hasValue || !groups.hasValue;
+    return RefreshIndicator(
+      onRefresh: refresh,
+      child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.only(bottom: 96),
+        itemCount: threads.length + 1 + (threads.isEmpty || stillLoading ? 1 : 0),
+        separatorBuilder: (_, i) => i == 0 ? const SizedBox.shrink() : Divider(color: p.line, indent: 76, height: 1),
+        itemBuilder: (context, i) {
+          if (i == 0) return const _RequestsRow();
+          i -= 1;
+          if (i >= threads.length) {
+            return stillLoading
+                ? const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
+                : Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(t('messages.empty'), style: font(15, height: 1.5, color: p.inkMuted)),
+                  );
+          }
+          final th = threads[i];
+          return th.g != null ? _GroupTile(g: th.g!) : _ConversationTile(c: th.c!);
+        },
       ),
     );
   }
 }
 
-/// Gelen kutusunun üstünde: bekleyen mesaj istekleri ("2 mesaj isteği · Ayşe ve 1 kişi daha…").
-class _RequestsBanner extends ConsumerWidget {
-  const _RequestsBanner({required this.padding});
-  final EdgeInsets padding;
+/// Listenin üstünde: bekleyen mesaj istekleri ve grup davetleri (yoksa görünmez). Dokununca istekler ekranı.
+class _RequestsRow extends ConsumerWidget {
+  const _RequestsRow();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final reqs = ref.watch(conversationsProvider('requests')).asData?.value ?? const [];
-    if (reqs.isEmpty) return const SizedBox.shrink();
+    final reqs = ref.watch(conversationsProvider('requests')).value ?? const <Conversation>[];
+    final invites = ref.watch(groupInvitesProvider).value ?? const <ChatGroup>[];
+    if (reqs.isEmpty && invites.isEmpty) return const SizedBox.shrink();
     final t = L10n.of(context);
     final p = context.palette;
-    final first = reqs.first.other.displayName;
+    final parts = [
+      if (reqs.isNotEmpty) t('messages.requests_count', {'count': reqs.length}),
+      if (invites.isNotEmpty) t('messages.invites_count', {'count': invites.length}),
+    ];
+    final faces = <Widget>[
+      for (final c in reqs.take(2)) Avatar(name: c.other.displayName, url: c.other.avatarUrl, size: 36),
+      for (final g in invites.take(2)) GroupAvatar(group: g, size: 36),
+    ].take(2).toList();
     return Padding(
-      padding: padding,
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
       child: Material(
         color: p.surface,
         borderRadius: BorderRadius.circular(20),
         child: InkWell(
           borderRadius: BorderRadius.circular(20),
-          onTap: () => DefaultTabController.of(context).animateTo(2),
+          onTap: () => context.push('/messages?tab=requests'),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
             child: Row(
               children: [
                 SizedBox(
-                  width: reqs.length > 1 ? 64 : 40,
+                  width: faces.length > 1 ? 64 : 40,
                   height: 40,
                   child: Stack(
                     children: [
-                      for (final (i, c) in reqs.take(2).indexed)
+                      for (final (i, f) in faces.indexed)
                         Positioned(
                           left: i * 24.0,
+                          top: 2,
                           child: DecoratedBox(
                             decoration: BoxDecoration(
-                              shape: BoxShape.circle,
+                              borderRadius: BorderRadius.circular(14),
                               border: Border.all(color: p.surface, width: 2),
                             ),
-                            child: Avatar(name: c.other.displayName, url: c.other.avatarUrl, size: 36),
+                            child: f,
                           ),
                         ),
                     ],
@@ -185,18 +215,22 @@ class _RequestsBanner extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(t('messages.requests_banner', {'count': reqs.length}), style: font(15, weight: 700)),
+                      Text(t('messages.requests_title'), style: font(15, weight: 700, color: p.ink)),
                       Text(
-                        reqs.length == 1
-                            ? t('messages.requests_one', {'name': first})
-                            : t('messages.requests_many', {'name': first, 'n': reqs.length - 1}),
-                        maxLines: 2,
+                        parts.join(' · '),
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: font(13, color: p.inkMuted),
                       ),
                     ],
                   ),
                 ),
+                Badge(
+                  backgroundColor: p.accent,
+                  textColor: p.accentInk,
+                  label: Text('${reqs.length + invites.length}'),
+                ),
+                const SizedBox(width: 6),
                 Icon(LucideIcons.chevronRight, size: 20, color: p.inkSubtle),
               ],
             ),
@@ -207,82 +241,271 @@ class _RequestsBanner extends ConsumerWidget {
   }
 }
 
-class _List extends ConsumerWidget {
-  const _List({required this.folder});
-  final String folder;
+/// Birebir sohbet satırı.
+class _ConversationTile extends ConsumerWidget {
+  const _ConversationTile({required this.c});
+  final Conversation c;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = L10n.of(context);
     final p = context.palette;
-    final me = ref.watch(authProvider).asData?.value;
-    final list = ref.watch(conversationsProvider(folder));
-    final locale = t.locale.languageCode;
-    return RefreshIndicator(
-      onRefresh: () async => ref.invalidate(conversationsProvider(folder)),
-      child: switch (list) {
-        AsyncData(:final value) when value.isEmpty => ListView(
-          padding: const EdgeInsets.all(24),
-          children: [
-            if (folder == 'inbox') const _RequestsBanner(padding: EdgeInsets.only(bottom: 16)),
-            Text(
-              folder == 'requests' ? t('messages.no_requests') : t('messages.empty'),
-              style: font(15, height: 1.5, color: p.inkMuted),
+    final me = ref.watch(authProvider).value;
+    final m = c.lastMessage;
+    final preview = m == null ? '' : messagePreview(t, m, me?.id);
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      onTap: () => context.push('/messages/${c.id}'),
+      leading: Avatar(name: c.other.displayName, url: c.other.avatarUrl, size: 48),
+      title: Row(
+        children: [
+          Expanded(
+            child: Text(
+              c.other.displayName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: font(15.5, weight: c.unread > 0 ? 700 : 500, color: p.ink),
             ),
+          ),
+          Text(relativeTime(c.lastMessageAt, t.locale.languageCode), style: font(12, color: p.inkMuted)),
+        ],
+      ),
+      subtitle: Row(
+        children: [
+          Expanded(
+            child: Text(
+              '${c.status == 'request' && !c.isRequestToMe ? '${t('messages.pending')} · ' : ''}$preview',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: font(13.5, color: c.unread > 0 ? p.ink : p.inkMuted),
+            ),
+          ),
+          if (c.unread > 0) Badge(backgroundColor: p.accent, textColor: p.accentInk, label: Text('${c.unread}')),
+        ],
+      ),
+    );
+  }
+}
+
+/// Grup satırı: grup fotoğrafı/baş harfler ve köşede grup simgesi, üye sayısı, sessiz simgesi,
+/// "Ayşe: …" önizlemesi.
+class _GroupTile extends ConsumerWidget {
+  const _GroupTile({required this.g});
+  final ChatGroup g;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = L10n.of(context);
+    final p = context.palette;
+    final me = ref.watch(authProvider).value;
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      onTap: () => context.push('/messages/groups/${g.id}'),
+      leading: Semantics(
+        label: t('messages.group'),
+        child: SizedBox(
+          width: 48,
+          height: 48,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              GroupAvatar(group: g),
+              Positioned(
+                right: -3,
+                bottom: -3,
+                child: Container(
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    color: p.ink,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: p.bg, width: 2),
+                  ),
+                  child: Icon(LucideIcons.usersRound, size: 10, color: p.bg),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      title: Row(
+        children: [
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    g.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: font(15.5, weight: g.unread > 0 ? 700 : 500, color: p.ink),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Icon(LucideIcons.usersRound, size: 13, color: p.inkSubtle),
+                const SizedBox(width: 2),
+                Text('${g.memberCount}', style: font(12, weight: 600, color: p.inkSubtle, tabular: true)),
+                if (g.muted) ...[
+                  const SizedBox(width: 6),
+                  Icon(LucideIcons.bellOff, size: 13, color: p.inkSubtle),
+                ],
+                const SizedBox(width: 8),
+              ],
+            ),
+          ),
+          Text(relativeTime(g.lastMessageAt, t.locale.languageCode), style: font(12, color: p.inkMuted)),
+        ],
+      ),
+      subtitle: Row(
+        children: [
+          Expanded(
+            child: Text(
+              g.lastMessage == null
+                  ? t('groups.members_count', {'count': g.memberCount})
+                  : messagePreview(t, g.lastMessage!, me?.id, group: true),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: font(13.5, color: g.unread > 0 ? p.ink : p.inkMuted),
+            ),
+          ),
+          if (g.unread > 0) Badge(backgroundColor: p.accent, textColor: p.accentInk, label: Text('${g.unread}')),
+        ],
+      ),
+    );
+  }
+}
+
+/// İstekler: grup davetleri (Kabul et / Reddet) ve mesaj istekleri.
+class _RequestsScreen extends ConsumerWidget {
+  const _RequestsScreen();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = L10n.of(context);
+    final p = context.palette;
+    final reqs = ref.watch(conversationsProvider('requests'));
+    final invites = ref.watch(groupInvitesProvider);
+    Future<void> refresh() async {
+      ref.invalidate(conversationsProvider('requests'));
+      ref.invalidate(groupInvitesProvider);
+      ref.invalidate(messageUnreadProvider);
+    }
+
+    Widget header(String text) => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
+      child: Text(text, style: font(14, weight: 700, color: p.inkMuted)),
+    );
+    final inv = invites.value ?? const <ChatGroup>[];
+    final rq = reqs.value ?? const <Conversation>[];
+    final loading = !reqs.hasValue || !invites.hasValue;
+    final error = reqs.error ?? invites.error;
+    return Scaffold(
+      appBar: AppBar(title: Text(t('messages.requests_title'))),
+      body: RefreshIndicator(
+        onRefresh: refresh,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: 32),
+          children: [
+            if (inv.isNotEmpty) ...[
+              header(t('messages.group_invites')),
+              for (final g in inv) _InviteCard(g: g),
+            ],
+            if (rq.isNotEmpty) ...[
+              header(t('messages.message_requests')),
+              for (final c in rq) _ConversationTile(c: c),
+            ],
+            if (inv.isEmpty && rq.isEmpty)
+              if (loading)
+                const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
+              else if (error != null)
+                ErrorView(error: error, onRetry: refresh)
+              else
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(t('messages.requests_empty'), style: font(15, height: 1.5, color: p.inkMuted)),
+                ),
           ],
         ),
-        AsyncData(:final value) => ListView.separated(
-          itemCount: value.length + (folder == 'inbox' ? 1 : 0),
-          separatorBuilder: (_, i) =>
-              folder == 'inbox' && i == 0 ? const SizedBox.shrink() : Divider(color: p.line, indent: 76),
-          itemBuilder: (context, i) {
-            if (folder == 'inbox') {
-              if (i == 0) return const _RequestsBanner(padding: EdgeInsets.fromLTRB(16, 12, 16, 4));
-              i -= 1;
-            }
-            final c = value[i];
-            final m = c.lastMessage;
-            final preview = m == null ? '' : messagePreview(t, m, me?.id);
-            return ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              onTap: () => context.push('/messages/${c.id}'),
-              leading: Avatar(name: c.other.displayName, url: c.other.avatarUrl, size: 48),
-              title: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      c.other.displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: font(15.5, weight: c.unread > 0 ? 700 : 500, color: p.ink),
-                    ),
+      ),
+    );
+  }
+}
+
+/// Yeni mesaj: kişi ara, seç → sohbet (varsa mevcut sohbete yönlenir).
+class NewMessageScreen extends ConsumerStatefulWidget {
+  const NewMessageScreen({super.key});
+
+  @override
+  ConsumerState<NewMessageScreen> createState() => _NewMessageScreenState();
+}
+
+class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
+  String _query = '';
+  Timer? _debounce;
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = L10n.of(context);
+    final p = context.palette;
+    final me = ref.watch(authProvider).value;
+    final res = ref.watch(userSearchProvider(_query));
+    return Scaffold(
+      appBar: AppBar(title: Text(t('messages.new_message'))),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        children: [
+          Text(t('messages.new_message_hint'), style: font(14, color: p.inkMuted)),
+          const SizedBox(height: 10),
+          TextField(
+            autofocus: true,
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              prefixIcon: const Icon(LucideIcons.search, size: 20),
+              hintText: t('messages.search_people'),
+            ),
+            onChanged: (v) {
+              _debounce?.cancel();
+              _debounce = Timer(const Duration(milliseconds: 300), () {
+                if (mounted) setState(() => _query = v.trim());
+              });
+            },
+          ),
+          const SizedBox(height: 6),
+          switch (res) {
+            AsyncData(:final value) => Column(
+              children: [
+                if (_query.isNotEmpty && value.where((u) => u.id != me?.id).isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(t('groups.no_people'), style: font(14, color: p.inkMuted)),
                   ),
-                  Text(relativeTime(c.lastMessageAt, locale), style: font(12, color: p.inkMuted)),
-                ],
-              ),
-              subtitle: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${c.status == 'request' && !c.isRequestToMe ? '${t('messages.pending')} · ' : ''}$preview',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: font(13.5, color: c.unread > 0 ? p.ink : p.inkMuted),
+                for (final u in value)
+                  if (u.id != me?.id)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      onTap: () => context.pushReplacement('/messages/new/${u.username}'),
+                      leading: Avatar(name: u.displayName, url: u.avatarUrl, size: 40),
+                      title: Text(u.displayName, maxLines: 1, overflow: TextOverflow.ellipsis, style: font(15, weight: 600, color: p.ink)),
+                      subtitle: Text('@${u.username}', style: font(13, color: p.inkMuted)),
                     ),
-                  ),
-                  if (c.unread > 0)
-                    Badge(backgroundColor: p.accent, textColor: p.accentInk, label: Text('${c.unread}')),
-                ],
-              ),
-            );
+              ],
+            ),
+            AsyncError(:final error) => Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(errorText(context, error), style: font(14, color: p.danger)),
+            ),
+            _ => const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
           },
-        ),
-        AsyncError(:final error) => ErrorView(
-          error: error,
-          onRetry: () => ref.invalidate(conversationsProvider(folder)),
-        ),
-        _ => const Center(child: CircularProgressIndicator()),
-      },
+        ],
+      ),
     );
   }
 }
@@ -339,6 +562,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _selecting = false;
   final _selected = <String>{};
 
+  // Mesaja gitme (alıntı, sabit şerit, "sabitledi" satırı): her mesaj satırının anahtarı ve kısa vurgu
+  final _rowKeys = <String, GlobalKey>{};
+  GlobalKey _rowKey(String id) => _rowKeys.putIfAbsent(id, GlobalKey.new);
+  String? _flashId;
+  Timer? _flashTimer;
+  var _jumping = false;
+
+  /// Sonucu bilinmeyen gönderimler (yanıt gelmedi): yeniden denemeden önce sunucuda olup olmadığına bakılır.
+  final _uncertain = <String>{};
+
   /// Mesaj önbelleği anahtarı: birebirde sohbet kimliği, grupta `g:<grup>`.
   String? get _key => widget.groupId != null ? 'g:${widget.groupId}' : widget.conversationId;
   bool get _isGroup => widget.groupId != null;
@@ -382,6 +615,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void dispose() {
     if (widget.groupId != null) openGroups.remove(widget.groupId);
     _life?.dispose();
+    _flashTimer?.cancel();
     _text.dispose();
     _scroll.dispose();
     _focus.dispose();
@@ -414,41 +648,97 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       payload: payload,
       body: payload['body'] as String?,
       gif: gif,
-      replyTo: reply == null
-          ? null
-          : MessageQuote(
-              id: reply.id,
-              senderId: reply.senderId,
-              kind: reply.body != null
-                  ? 'text'
-                  : reply.gif != null
-                  ? 'gif'
-                  : reply.image != null
-                  ? 'image'
-                  : reply.photo != null
-                  ? 'photo'
-                  : 'location',
-              preview: reply.body,
-            ),
+      replyTo: _quoteOf(reply),
     );
     if (payload.containsKey('body')) _text.clear();
     setState(() => _replyTo = null);
     ref.read(messagesProvider(cid).notifier).addLocal(local);
+    _scrollToBottom();
     _deliver(cid, local);
   }
 
+  static MessageQuote? _quoteOf(ChatMessage? reply) => reply == null
+      ? null
+      : MessageQuote(
+          id: reply.id,
+          senderId: reply.senderId,
+          kind: reply.body != null
+              ? 'text'
+              : reply.gif != null
+              ? 'gif'
+              : reply.image != null || reply.localImage != null
+              ? 'image'
+              : reply.photo != null
+              ? 'photo'
+              : 'location',
+          preview: reply.body,
+        );
+
+  /// Kendi gönderdiğim mesaj görünsün: yukarı kaydırılmışsa en alta dön.
+  void _scrollToBottom() {
+    if (_scroll.hasClients && _scroll.position.pixels > 0) {
+      _scroll.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+    }
+  }
+
+  /// Yerel mesajı gönderir. Görselse önce depolamaya yüklenir (ilerleme baloncukta), sonra mesaj gider.
+  /// Yanıt gelmeden WebSocket yankısı düşerse yerel kopya onunla değişir (bkz. [ChatMessage.isEchoedBy]);
+  /// yanıt hiç gelmezse (zaman aşımı) gönderim "belirsiz" sayılır ve tekrar denemeden önce sunucuya bakılır.
   Future<void> _deliver(String cid, ChatMessage local) async {
     final ctrl = ref.read(messagesProvider(cid).notifier);
     final api = ref.read(apiProvider);
+    var payload = local.payload ?? const <String, dynamic>{};
+    final img = local.localImage;
+    var posted = false;
     try {
-      final m = await api.post<Map<String, dynamic>>('${threadPath(cid)}/messages', local.payload);
+      if (img != null && !payload.containsKey('image_key')) {
+        var last = -1.0;
+        final key = await uploadImageBytes(
+          ref,
+          PreparedImage(img.bytes, img.mime, img.width, img.height),
+          'message',
+          onProgress: (v) {
+            if (v - last < 0.04 && v < 1) return;
+            last = v;
+            ctrl.updateLocal(local.id, (x) => x.withLocalImage(img.withProgress(v)));
+          },
+        );
+        if (key == null) throw ApiException(0, 'upload_failed', '');
+        payload = {...payload, 'image_key': key};
+        ctrl.updateLocal(local.id, (x) => x.withPayload(payload).withLocalImage(img.withProgress(null)));
+      }
+      posted = true;
+      // Görselli mesajda sunucu görseli işleyip denetler: yanıt için daha uzun beklenir
+      final m = await api.post<Map<String, dynamic>>(
+        '${threadPath(cid)}/messages',
+        payload,
+        img != null ? const Duration(seconds: 90) : null,
+      );
+      _uncertain.remove(local.id);
       ctrl.resolveLocal(local.id, ChatMessage.fromJson(m));
       if (mounted) _afterChange(cid);
     } catch (e) {
-      if (e is ApiException && e.code == 'message_profanity') return _rejectProfanity(cid, local);
+      final err = ApiException.from(e);
+      if (err.code == 'message_profanity') return _rejectProfanity(cid, local);
+      // Görsel anahtarı kullanılmış: büyük olasılıkla önceki deneme ulaştı. Sunucuya bak; yoksa yeniden yüklensin.
+      if (err.code == 'storage_missing' || err.code == 'invalid_key') {
+        if (await ctrl.settleLocal(local.id)) {
+          _uncertain.remove(local.id);
+          if (mounted) _afterChange(cid);
+          return;
+        }
+        final rest = {...payload}..remove('image_key');
+        ctrl.updateLocal(local.id, (x) => x.withPayload(rest).withLocalImage((x.localImage ?? img!).withProgress(0)));
+      }
+      if (posted && err.status == 0) _uncertain.add(local.id);
       ctrl.setLocalState(local.id, 'failed');
       // Sınır ya da engel gibi kalıcı hatalarda sebebi göster; ağ hatası baloncuktan anlaşılır
-      if (mounted && e is ApiException && e.status >= 400 && e.status < 500) toast(context, errorText(context, e));
+      if (!mounted) return;
+      if (err.status >= 400 && err.status < 500) {
+        toast(context, errorText(context, err));
+      } else if (err.code == 'upload_failed') {
+        toast(context, L10n.of(context)('messages.upload_failed'));
+      }
     }
   }
 
@@ -500,9 +790,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
     if (!mounted || choice == null) return;
     final ctrl = ref.read(messagesProvider(cid).notifier);
-    if (choice == 'delete') return ctrl.removeLocal(m.id);
+    if (choice == 'delete') {
+      _uncertain.remove(m.id);
+      return ctrl.removeLocal(m.id);
+    }
     ctrl.setLocalState(m.id, 'sending');
-    _deliver(cid, m.withSendState('sending'));
+    // Önceki deneme sunucuya ulaşmış olabilir: önce bak, varsa yeniden gönderme (çift mesaj olmasın)
+    if (_uncertain.remove(m.id) && await ctrl.settleLocal(m.id)) {
+      if (mounted) _afterChange(cid);
+      return;
+    }
+    final current = ref.read(messagesProvider(cid)).items.where((x) => x.id == m.id).firstOrNull;
+    if (current != null) _deliver(cid, current);
   }
 
   Future<void> _send(Map<String, dynamic> payload, {GifItem? gif}) async {
@@ -556,16 +855,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
+  /// Galeri/kamera: seçilen görsel hemen sohbete düşer (yerel önizleme, yükleme ilerlemesi), arka planda gider.
   Future<void> _sendImage(ImageSource source) async {
-    setState(() => _uploading = true);
+    XFile? picked;
     try {
-      final key = await pickAndUploadChatImage(ref, source);
-      if (key != null) await _send({'image_key': key});
+      picked = await pickChatImage(source);
     } catch (e) {
       if (mounted) toast(context, errorText(context, e));
-    } finally {
-      if (mounted) setState(() => _uploading = false);
+      return;
     }
+    if (picked == null || !mounted) return;
+    await _sendImageBytes(await picked.readAsBytes(), flatten: false);
   }
 
   /// Panoda görsel var mı (uzun basma menüsü için; içerik okunmaz).
@@ -586,12 +886,45 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     await _sendImageBytes(bytes);
   }
 
-  /// Yapıştırılan ya da klavyeden eklenen görsel: galeri görseliyle aynı yükleme ve gönderim.
-  Future<void> _sendImageBytes(Uint8List bytes) async {
+  /// Görseli gönderir (galeri, kamera, yapıştırma, klavyeden ekleme). Yapıştırılan/klavyeden gelen saydam
+  /// çıkartmalar beyaz zemine oturtulur ([flatten]).
+  Future<void> _sendImageBytes(Uint8List bytes, {bool flatten = true}) async {
+    final t = L10n.of(context);
+    final prepared = await prepareChatImage(bytes, flatten: flatten);
+    if (!mounted) return;
+    if (prepared == null) return toast(context, t('messages.image_unsupported'));
+    final cid = _key;
+    final me = ref.read(authProvider).value;
+    if (cid == null || me == null) return _sendImageNewChat(prepared);
+    final reply = _replyTo;
+    final local = ChatMessage.pending(
+      id: 'local-${DateTime.now().microsecondsSinceEpoch}',
+      conversationId: _isGroup ? null : cid,
+      groupId: widget.groupId,
+      senderId: me.id,
+      payload: {if (reply != null) 'reply_to_id': reply.id},
+      localImage: prepared.toLocal(),
+      replyTo: _quoteOf(reply),
+    );
+    setState(() {
+      _replyTo = null;
+      _gifOpen = false;
+    });
+    ref.read(messagesProvider(cid).notifier).addLocal(local);
+    _scrollToBottom();
+    await _deliver(cid, local);
+  }
+
+  /// Testler için: yapıştırma/klavye yolu (görsel seçiciye gerek kalmadan).
+  @visibleForTesting
+  Future<void> Function(Uint8List) get debugSendImageBytes => _sendImageBytes;
+
+  /// Henüz sohbet yok (ilk mesaj görsel): yükle, sonra sohbeti bu mesajla başlat.
+  Future<void> _sendImageNewChat(PreparedImage image) async {
     if (_uploading) return;
     setState(() => _uploading = true);
     try {
-      final key = await uploadChatImageBytes(ref, bytes);
+      final key = await uploadImageBytes(ref, image, 'message');
       if (key != null) await _send({'image_key': key});
     } catch (e) {
       if (mounted) toast(context, errorText(context, e));
@@ -610,7 +943,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
-  Future<void> _messageMenu(ChatMessage m, String? meId, String Function(String) nameOf) async {
+  Future<void> _messageMenu(
+    ChatMessage m,
+    String? meId,
+    String Function(String) nameOf, {
+    bool canPin = false,
+    String? pinnedId,
+  }) async {
     final mine = m.senderId == meId;
     final myReaction = m.reactions.where((r) => r.userId == meId).firstOrNull?.emoji;
     final action = await showMessageMenu(
@@ -627,6 +966,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       myReaction: myReaction,
       canDelete: mine,
       canEdit: m.canEdit(meId),
+      canPin: canPin,
+      pinned: pinnedId == m.id,
     );
     if (!mounted || action == null) return;
     if (action.startsWith('react:')) {
@@ -635,6 +976,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       _startReply(m);
     } else if (action == 'edit') {
       _startEdit(m, meId);
+    } else if (action == 'pin' || action == 'unpin') {
+      await _setPin(action == 'pin' ? m.id : null);
     } else if (action == 'copy') {
       await copyText(context, m.body!);
     } else if (action == 'report') {
@@ -644,6 +987,116 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     } else if (action == 'delete') {
       await _deleteMessages(m.threadKey, [m]);
     }
+  }
+
+  /// Sabitler ([messageId]) ya da sabitlemeyi kaldırır (null). Şerit sunucunun yanıtıyla güncellenir.
+  Future<void> _setPin(String? messageId) async {
+    final key = _key;
+    if (key == null) return;
+    try {
+      await ref.read(pinnedProvider(key).notifier).pin(messageId);
+      HapticFeedback.selectionClick();
+      if (mounted) _afterChange(key);
+    } catch (e) {
+      if (mounted) toast(context, errorText(context, e));
+    }
+  }
+
+  /// Sabit şeridin X'i: onaydan sonra sabitlemeyi kaldırır.
+  Future<void> _confirmUnpin() async {
+    final t = L10n.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(t('messages.unpin_confirm')),
+        content: Text(t('messages.unpin_hint')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(t('common.cancel'))),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: Text(t('messages.unpin'))),
+        ],
+      ),
+    );
+    if (ok == true && mounted) await _setPin(null);
+  }
+
+  /// Mesaja git: bellekte yoksa eski sayfalar yüklenir (en çok 20 sayfa); bulunamazsa ya da silindiyse bildirilir.
+  Future<void> _jumpTo(String id) async {
+    final key = _key;
+    if (key == null || _jumping) return;
+    final t = L10n.of(context);
+    _jumping = true;
+    try {
+      final found = await ref.read(messagesProvider(key).notifier).loadUntil(id);
+      if (!mounted) return;
+      if (!found) return toast(context, t('messages.not_available'));
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted) await _scrollToLoaded(key, id);
+    } finally {
+      _jumping = false;
+    }
+  }
+
+  /// Bellekteki mesaja kaydırır. Liste tembel (yalnız görünen satırlar kurulur), ters çevrili ve satır
+  /// yükseklikleri farklı: hedef satır kurulana dek o yöne (uzaklığa göre) ekran ekran ilerlenir, kurulunca
+  /// [Scrollable.ensureVisible] ile tam yerine getirilip kısa süre vurgulanır.
+  Future<void> _scrollToLoaded(String key, String id) async {
+    for (var step = 0; step < 120 && mounted; step++) {
+      final ctx = _rowKeys[id]?.currentContext;
+      if (ctx != null && ctx.mounted) {
+        await Scrollable.ensureVisible(
+          ctx,
+          alignment: 0.4,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+        );
+        if (mounted) _flash(id);
+        return;
+      }
+      if (!_scroll.hasClients) return;
+      final items = ref.read(messagesProvider(key)).items;
+      final target = items.indexWhere((m) => m.id == id);
+      if (target < 0) {
+        if (mounted) toast(context, L10n.of(context)('messages.not_available'));
+        return;
+      }
+      var lo = items.length, hi = -1;
+      for (var i = 0; i < items.length; i++) {
+        if (_rowKeys[items[i].id]?.currentContext != null) {
+          if (i < lo) lo = i;
+          if (i > hi) hi = i;
+        }
+      }
+      // Ters liste: eski mesajlar yukarıda, kaydırma değeri büyüdükçe
+      final older = hi < 0 || target < lo;
+      final rows = hi < 0 ? 8 : (older ? lo - target : target - hi);
+      final screens = (rows / 8).clamp(0.6, 5.0);
+      final pos = _scroll.position;
+      final next = (pos.pixels + pos.viewportDimension * screens * (older ? 1 : -1))
+          .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+      if (next == pos.pixels) {
+        // Uçtayız ama satır kurulmadı: liste uzayana (eski sayfa eklenene) dek bir kare bekle
+        await WidgetsBinding.instance.endOfFrame;
+        if (step > 3 && _rowKeys[id]?.currentContext == null && _scroll.position.pixels == pos.pixels) break;
+        continue;
+      }
+      _scroll.jumpTo(next);
+      await WidgetsBinding.instance.endOfFrame;
+    }
+  }
+
+  /// Mesajın zeminini ~1,2 sn vurgular.
+  void _flash(String id) {
+    _flashTimer?.cancel();
+    setState(() => _flashId = id);
+    _flashTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _flashId = null);
+    });
+  }
+
+  /// Alıntıya dokununca: silinmişse bildir, değilse mesaja git.
+  void _openQuote(MessageQuote q) {
+    if (q.deleted) return toast(context, L10n.of(context)('messages.not_available'));
+    _jumpTo(q.id);
   }
 
   /// Seçilebilir: kendi mesajım ve şu an gönderilmiyor (gidemeyenler yerelden silinir).
@@ -1030,6 +1483,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final requestToMe = c != null && c.status == 'request' && c.isRequestToMe;
     // Gerçek zamanlı silinenler seçimden düşer
     final selectedMsgs = _selecting ? items.where((m) => _selected.contains(m.id)).toList() : const <ChatMessage>[];
+    // Sabitleme: birebirde kabul edilmiş sohbetin iki tarafı, grupta yalnız yöneticiler
+    final key = _key;
+    final pinned = key == null || (c == null && group == null) ? null : ref.watch(pinnedProvider(key));
+    final pinAllowed = group != null ? group.isAdmin : c?.status == 'accepted';
+    bool canPin(ChatMessage m) => pinAllowed && !m.isSystem && !m.removed && !m.isLocal;
+    void onSystemTap(ChatMessage m) {
+      final id = m.system?.messageId;
+      if (id != null) _jumpTo(id);
+    }
 
     return PopScope(
       canPop: !_selecting && _editing == null,
@@ -1097,6 +1559,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ),
         body: Column(
           children: [
+            if (pinned != null && !_selecting)
+              _PinnedBar(
+                pinned: pinned,
+                name: pinned.message.senderId == me?.id ? t('messages.you') : nameOf(pinned.message.senderId),
+                onOpen: () => _jumpTo(pinned.message.id),
+                onUnpin: pinAllowed ? _confirmUnpin : null,
+              ),
             Expanded(
               child: items.isEmpty && c == null && group == null
                   ? Center(
@@ -1137,6 +1606,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             !m.isSystem &&
                             (newDay || prev.isSystem || prev.senderId != m.senderId);
                         Widget bubble(Widget child) => group == null || mine ? child : _SenderRow(m: m, first: showSender, child: child);
+                        final flash = _flashId == m.id;
                         return Column(
                           children: [
                             if (newDay)
@@ -1159,9 +1629,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                       ),
                               )
                             else if (m.isSystem)
-                              _SystemLine(text: systemText(t, m, me?.id))
+                              KeyedSubtree(
+                                key: _rowKey(m.id),
+                                child: _SystemLine(
+                                  text: systemText(t, m, me?.id),
+                                  onTap: m.system?.messageId == null ? null : () => onSystemTap(m),
+                                ),
+                              )
                             else
-                            _Swipe(
+                            AnimatedContainer(
+                              key: _rowKey(m.id),
+                              duration: Duration(milliseconds: flash ? 200 : 600),
+                              curve: Curves.easeOut,
+                              decoration: BoxDecoration(
+                                color: p.accent.withValues(alpha: flash ? 0.22 : 0),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: _Swipe(
                               onReply: m.isLocal || _selecting ? null : () => _startReply(m),
                               child: _selecting
                                   ? _selectable(
@@ -1178,7 +1662,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                     ? null
                                     : () {
                                         HapticFeedback.mediumImpact();
-                                        _messageMenu(m, me?.id, nameOf);
+                                        _messageMenu(m, me?.id, nameOf, canPin: canPin(m), pinnedId: pinned?.message.id);
                                       },
                                 child: bubble(_Bubble(
                                   m: m,
@@ -1186,8 +1670,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                   meId: me?.id,
                                   nameOf: nameOf,
                                   onReact: (e) => _react(m, e, me?.id),
+                                  onQuoteTap: _openQuote,
+                                  pinned: pinned?.message.id == m.id,
                                 )),
                               ),
+                            ),
                             ),
                           ],
                         );
@@ -1522,9 +2009,17 @@ class _Bubble extends StatelessWidget {
     required this.meId,
     required this.nameOf,
     this.onReact,
+    this.onQuoteTap,
+    this.pinned = false,
     this.compact = false,
   });
   final ChatMessage m;
+
+  /// Alıntıya dokununca (alıntılanan mesaja git).
+  final void Function(MessageQuote q)? onQuoteTap;
+
+  /// Sohbetin sabitlenmiş mesajı: saatin yanında raptiye.
+  final bool pinned;
   final bool mine;
   final String? meId;
 
@@ -1559,6 +2054,7 @@ class _Bubble extends StatelessWidget {
             text: quoteText(t, q),
             onDark: mine && (m.body != null),
             deleted: q.deleted,
+            onTap: compact || onQuoteTap == null ? null : () => onQuoteTap!(q),
           );
     // Alıntı, metin varsa metin baloncuğunun içinde; yoksa medyanın üstünde ayrı durur
     final quoteAboveMedia = quote != null && m.body == null;
@@ -1598,13 +2094,21 @@ class _Bubble extends StatelessWidget {
                     constraints: BoxConstraints(maxWidth: width * 0.66),
                     child: quote,
                   ),
-                if (m.image != null)
+                if (m.localImage != null)
+                  media(
+                    AspectRatio(
+                      aspectRatio: m.localImage!.ratio,
+                      child: _LocalImage(image: m.localImage!, state: m.sendState),
+                    ),
+                    maxH: 340,
+                  )
+                else if (m.image != null)
                   GestureDetector(
                     onTap: compact ? null : () => _openImage(context, m.image!.url),
                     child: media(
                       AspectRatio(
                         aspectRatio: m.image!.ratio,
-                        child: NetPhoto(url: m.image!.url),
+                        child: _ChatNetImage(url: m.image!.url, local: ChatImageCache.of(m.id)),
                       ),
                       maxH: 340,
                     ),
@@ -1706,7 +2210,7 @@ class _Bubble extends StatelessWidget {
                         children: [
                           Icon(LucideIcons.clock3, size: 12, color: p.inkMuted),
                           const SizedBox(width: 4),
-                          Text(t('messages.sending'), style: font(12, color: p.inkMuted)),
+                          Flexible(child: Text(t('messages.sending'), style: font(12, color: p.inkMuted))),
                         ],
                       ),
                       'failed' => Row(
@@ -1714,12 +2218,21 @@ class _Bubble extends StatelessWidget {
                         children: [
                           Icon(LucideIcons.circleAlert, size: 14, color: p.danger),
                           const SizedBox(width: 4),
-                          Text(t('messages.failed'), style: font(12.5, weight: 700, color: p.danger)),
+                          Flexible(child: Text(t('messages.failed'), style: font(12.5, weight: 700, color: p.danger))),
                         ],
                       ),
-                      _ => Text(
-                        m.edited ? '$time · ${t('messages.edited')}' : time,
-                        style: font(12, color: p.inkMuted, tabular: true),
+                      _ => Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (pinned) ...[
+                            Icon(LucideIcons.pin, size: 11, color: p.inkMuted),
+                            const SizedBox(width: 3),
+                          ],
+                          Text(
+                            m.edited ? '$time · ${t('messages.edited')}' : time,
+                            style: font(12, color: p.inkMuted, tabular: true),
+                          ),
+                        ],
                       ),
                     },
                   ),
@@ -1743,6 +2256,133 @@ class _Bubble extends StatelessWidget {
               maxScale: 5,
               child: NetPhoto(url: url, fit: BoxFit.contain),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Gönderilmekte olan görsel: telefondaki kare, üstünde yükleme ilerlemesi ya da "tekrar dene" işareti.
+class _LocalImage extends StatelessWidget {
+  const _LocalImage({required this.image, required this.state});
+  final LocalImage image;
+  final String? state;
+
+  @override
+  Widget build(BuildContext context) {
+    final failed = state == 'failed';
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Image.memory(image.bytes, fit: BoxFit.cover, gaplessPlayback: true),
+        ColoredBox(color: Colors.black.withValues(alpha: failed ? 0.45 : 0.25)),
+        Center(
+          child: Container(
+            width: 48,
+            height: 48,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.45), shape: BoxShape.circle),
+            child: failed
+                ? const Icon(LucideIcons.rotateCw, color: Colors.white, size: 24)
+                : CircularProgressIndicator(
+                    // null: yüklendi, sunucu işliyor (belirsiz ilerleme)
+                    value: image.progress?.clamp(0.02, 1.0),
+                    strokeWidth: 3,
+                    color: Colors.white,
+                    backgroundColor: Colors.white24,
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Sohbet görseli. Bu cihazdan yeni gönderildiyse ağdaki kopya inene dek yerel kare gösterilir (boşluk yok).
+class _ChatNetImage extends StatelessWidget {
+  const _ChatNetImage({required this.url, this.local});
+  final String url;
+  final LocalImage? local;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = local;
+    if (l == null || debugNetImage != null) return NetPhoto(url: url);
+    return CachedNetworkImage(
+      imageUrl: url,
+      fit: BoxFit.cover,
+      fadeInDuration: Duration.zero,
+      fadeOutDuration: Duration.zero,
+      placeholder: (_, _) => Image.memory(l.bytes, fit: BoxFit.cover, gaplessPlayback: true),
+      errorWidget: (_, _, _) => Image.memory(l.bytes, fit: BoxFit.cover, gaplessPlayback: true),
+    );
+  }
+}
+
+/// Sohbetin üstündeki sabitlenmiş mesaj şeridi: raptiye, gönderen ve tek satır önizleme; dokununca mesaja gider,
+/// izin varsa X ile sabitleme kaldırılır.
+class _PinnedBar extends StatelessWidget {
+  const _PinnedBar({required this.pinned, required this.name, required this.onOpen, this.onUnpin});
+  final PinnedMessage pinned;
+  final String name;
+  final VoidCallback onOpen;
+  final VoidCallback? onUnpin;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = L10n.of(context);
+    final p = context.palette;
+    final m = pinned.message;
+    final preview = m.body ??
+        (m.image != null || m.photo != null
+            ? t('messages.photo')
+            : m.gif != null
+            ? t('messages.gif')
+            : m.location != null
+            ? t('messages.location')
+            : t('messages.removed'));
+    return Material(
+      color: p.surface,
+      child: InkWell(
+        onTap: onOpen,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 8, 4, 8),
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
+          child: Row(
+            children: [
+              Container(width: 3, height: 34, decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(2))),
+              const SizedBox(width: 10),
+              Icon(LucideIcons.pin, size: 16, color: p.accent),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  label: t('messages.pinned_open'),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '${t('messages.pinned')} · $name',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: font(12.5, weight: 700, color: p.accentText),
+                      ),
+                      Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis, style: font(14, color: p.ink)),
+                    ],
+                  ),
+                ),
+              ),
+              if (onUnpin != null)
+                IconButton(
+                  tooltip: t('messages.unpin'),
+                  onPressed: onUnpin,
+                  icon: Icon(LucideIcons.x, size: 18, color: p.inkMuted),
+                )
+              else
+                const SizedBox(width: 10),
+            ],
           ),
         ),
       ),
