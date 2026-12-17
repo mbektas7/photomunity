@@ -2,17 +2,17 @@
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { AlertCircle, Aperture, ArrowLeft, BellOff, Check, Clock3, Images, Info, LocateFixed, MapPin, MoreHorizontal, Pencil, Plus, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
+import { AlertCircle, Aperture, ArrowLeft, BellOff, Check, Clock3, Images, Info, LocateFixed, MapPin, MoreHorizontal, Pencil, Pin, Plus, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useRouter } from "@/i18n/navigation";
 import { ApiError, api, uploadToStorage } from "@/lib/api";
 import { emoticonOnSend, emoticonOnType } from "@/lib/emoticons";
 import {
-  type PendingMessage, appendMessage, canEdit, discardPending, findMessage, isRemoved, isSystem, pendingKey, removeMessages, replaceMessage, retryPending, sendOptimistic,
-  setMessageReactions, visiblePending,
+  type PendingMessage, appendMessage, canEdit, discardPending, findMessage, isRemoved, isSystem, localImageOf, pendingKey, releaseLocalImage, removeMessages, replaceMessage,
+  retryPending, sendOptimistic, setMessageReactions, setPinned, visiblePending,
 } from "@/lib/chat-cache";
-import type { ChatMessage, Conversation, Gif, Group, GroupMember, MessagePageData, MessageQuote, Reaction, UserCard } from "@/lib/types";
+import type { ChatMessage, Conversation, Gif, Group, GroupMember, ImageVariant, MessagePageData, MessageQuote, Reaction, UserCard } from "@/lib/types";
 import { Avatar } from "./Avatar";
 import { CallButtons, CallHistoryRow, isCallRecord, useCalls } from "./calls";
 import { ConfirmDialog, GifPicker, MessageMenu, ReactionPills } from "./chat-extras";
@@ -59,6 +59,73 @@ async function uploadChatImage(file: File) {
   return slot.fields.key!;
 }
 
+/** Sunucu görseli uzun kenarı 2048 px'e indirir; daha büyüğünü yüklemek boşuna zaman ve veri demek (sunucu sınırı 40 MB). */
+const MAX_EDGE = 2048;
+const MAX_UPLOAD_BYTES = 8_000_000;
+
+/**
+ * Büyük görseli göndermeden önce tarayıcıda küçültür (EXIF yönü uygulanarak, JPEG). HEIC ya da çözülemeyen dosya
+ * olduğu gibi gider; sunucu döndürmeyi ve dönüştürmeyi kendisi yapar.
+ */
+async function shrinkImage(file: File): Promise<File> {
+  if (isHeic(file) || typeof createImageBitmap !== "function" || typeof document === "undefined") return file;
+  let bmp: ImageBitmap;
+  try {
+    bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+  } catch {
+    return file;
+  }
+  try {
+    const long = Math.max(bmp.width, bmp.height);
+    if (long <= MAX_EDGE && file.size <= MAX_UPLOAD_BYTES) return file;
+    const scale = Math.min(1, MAX_EDGE / long);
+    const w = Math.max(1, Math.round(bmp.width * scale)), h = Math.max(1, Math.round(bmp.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    // Saydam PNG: JPEG'de siyah zemin yerine beyaz
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(bmp, 0, 0, w, h);
+    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/jpeg", 0.9));
+    if (!blob || blob.size >= file.size) return file;
+    return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+  } finally {
+    bmp.close();
+  }
+}
+
+/** Görselin yerini oranına göre baştan ayırır (yüklenirken balon zıplamasın): en fazla 300 px yükseklik. */
+function imageBox(img: Pick<ImageVariant, "width" | "height">): React.CSSProperties | undefined {
+  if (!img.width || !img.height) return undefined;
+  return { aspectRatio: `${img.width} / ${img.height}`, width: Math.round(Math.min(img.width, (300 * img.width) / img.height)) };
+}
+
+/**
+ * Sohbet görseli: kırpılmadan, kendi oranında. Az önce gönderdiğim görselde sunucudaki kopya yüklenene kadar
+ * yerel önizleme üstte kalır; böylece geçici balondan sunucu balonuna geçişte görsel kaybolup gelmez.
+ */
+function ChatImage({ id, image, alt }: { id?: string; image: ImageVariant; alt: string }) {
+  const [local] = useState(() => (id ? localImageOf(id) : undefined));
+  const [ready, setReady] = useState(!local);
+  const box = imageBox(image);
+  return (
+    <a href={image.url} target="_blank" rel="noreferrer" className="relative block max-w-full" style={box && { width: box.width }}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={image.url} alt={alt} width={image.width || undefined} height={image.height || undefined}
+        onLoad={() => { if (id && local) releaseLocalImage(id); setReady(true); }}
+        style={box && { aspectRatio: box.aspectRatio }}
+        className={clsx("block max-w-full rounded-[18px] bg-surface-2 object-contain", box ? "h-auto w-full" : "h-auto max-h-[300px] w-auto")} />
+      {!ready && local && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={local} alt="" aria-hidden className="absolute inset-0 h-full w-full rounded-[18px] object-contain" />
+      )}
+    </a>
+  );
+}
+
 function useQuoteText() {
   const t = useTranslations("messages");
   return (q: Pick<MessageQuote, "kind" | "preview">) => q.preview || t(`kind_${q.kind}` as "kind_text");
@@ -71,6 +138,8 @@ function quoteOf(m: ChatMessage): Pick<MessageQuote, "kind" | "preview"> {
 
 /** Herkesten silme isteğinde tek seferde gönderilebilecek en fazla mesaj */
 const DELETE_BATCH = 100;
+/** Alıntılanan mesajı bulmak için en fazla yüklenecek eski sayfa */
+const JUMP_PAGES = 20;
 
 function Bubble({ m, mine, meId, nameOf, sender, onMenu, onReact, onJump, status, error, onRetry, onDiscard, selecting, select }: {
   m: ChatMessage;
@@ -82,7 +151,8 @@ function Bubble({ m, mine, meId, nameOf, sender, onMenu, onReact, onJump, status
   sender?: { user: UserCard | null; show: boolean };
   onMenu?: (m: ChatMessage, rect: DOMRect) => void;
   onReact?: (m: ChatMessage, emoji: string) => void;
-  onJump: (id: string) => void;
+  /** Alıntıya tıklayınca alıntılanan mesaja git; `gone` ise mesaj silinmiştir */
+  onJump: (id: string, gone?: boolean) => void;
   /** Yalnızca anında gönderilen (henüz sunucuya ulaşmamış) mesajlarda */
   status?: PendingMessage["status"];
   error?: string | null;
@@ -140,8 +210,8 @@ function Bubble({ m, mine, meId, nameOf, sender, onMenu, onReact, onJump, status
           <span className="px-1 text-[12.5px] font-semibold text-ink-muted">{sender.user?.display_name ?? nameOf(m.sender_id)}</span>
         )}
         {r && (
-          <button type="button" onClick={() => onJump(r.id)} disabled={deletedQuote}
-            className={clsx("max-w-full rounded-[14px] border-l-[3px] px-3 py-1.5 text-left text-[13px]", mine ? "border-accent bg-accent-tint" : "border-line bg-surface-2")}>
+          <button type="button" onClick={() => onJump(r.id, deletedQuote)} aria-label={t("jump_to_quote", { name: nameOf(r.sender_id) })}
+            className={clsx("max-w-full rounded-[14px] border-l-[3px] px-3 py-1.5 text-left text-[13px] transition-colors", mine ? "border-accent bg-accent-tint hover:brightness-95" : "border-line bg-surface-2 hover:bg-line")}>
             <span className="block font-semibold">{nameOf(r.sender_id)}</span>
             <span className={clsx("line-clamp-2 break-words text-ink-muted", deletedQuote && "italic")}>{quoteText(r)}</span>
           </button>
@@ -157,12 +227,8 @@ function Bubble({ m, mine, meId, nameOf, sender, onMenu, onReact, onJump, status
               </span>
             )}
             {m.image && m.image.url && (
-              <a href={m.image.url} target="_blank" rel="noreferrer" className="block max-w-full">
-                {/* Galeriden gelen görsel kırpılmadan, kendi oranında */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={m.image.url} alt={t("kind_image")} width={m.image.width} height={m.image.height}
-                  className="block h-auto max-h-[300px] w-auto max-w-full rounded-[18px] bg-surface-2 object-contain" />
-              </a>
+              // Galeriden gelen görsel kırpılmadan, kendi oranında
+              <ChatImage key={m.image.url} id={status ? undefined : m.id} image={m.image} alt={t("kind_image")} />
             )}
             {m.gif && (
               // eslint-disable-next-line @next/next/no-img-element
@@ -312,6 +378,12 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
   /** Silme isteği sürerken iyimser olarak gizlenen mesajlar (arada gelen yenileme geri getirmesin) */
   const [hiding, setHiding] = useState<Set<string>>(() => new Set());
   const [toast, setToast] = useState<string | null>(null);
+  /** Gidilen mesajın kısa vurgusu (aynı mesaja yeniden gidilince de yeniden başlasın diye zaman damgalı) */
+  const [flash, setFlash] = useState<{ id: string; n: number } | null>(null);
+  /** Alıntılanan mesaj için eski sayfalar yükleniyor */
+  const [jumping, setJumping] = useState(false);
+  /** Sabitlemeyi kaldırma onayı */
+  const [confirmUnpin, setConfirmUnpin] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const textInput = useRef<HTMLTextAreaElement>(null);
   /** İfade → emoji çevirisinden sonra imlecin konacağı yer */
@@ -324,6 +396,9 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
   const calls = useCalls();
   /** Arama yalnızca kabul edilmiş birebir sohbette (sunucu da denetler) */
   const canCall = !gid && !!other && !!conversation && conversation.status === "accepted" && calls.enabled;
+  /** Sabitleme: birebirde kabul edilmiş sohbetin iki tarafı, grupta yalnızca yöneticiler (sunucu da denetler) */
+  const canPin = gid ? group?.my_role === "admin" && group.my_status === "active" : !!conversation && conversation.status === "accepted";
+  const pinned = (gid ? group?.pinned : conversation?.pinned) ?? null;
 
   const q = useInfiniteQuery({
     queryKey: ["messages", cid],
@@ -378,7 +453,8 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
     mutationFn: () => api(`${base}/read`, { method: "POST" }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["messages-unread"] });
-      if (gid) qc.invalidateQueries({ queryKey: ["groups", "list"] });
+      // Listedeki okunmamış rozeti hemen kalksın
+      qc.invalidateQueries({ queryKey: gid ? ["groups", "list"] : ["conversations", "inbox"] });
     },
   });
   useEffect(() => {
@@ -495,6 +571,13 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
         return m;
       },
       (e) => {
+        // Yüklenen dosya sunucuda yok: ilk deneme büyük olasılıkla ulaştı (yanıt zaman aşımına uğradı). Geçici kopya
+        // bırakılmaz, sohbet sunucudan tazelenir.
+        if (e instanceof ApiError && e.code === "storage_missing") {
+          qc.invalidateQueries({ queryKey: ["messages", cid] });
+          touchLists();
+          return true;
+        }
         // Küfür/hakaret engeli: "gönderilemedi" balonu bırakılmaz; metin (ve cevap) yazma alanına geri konur
         if (!(e instanceof ApiError && e.code === "message_profanity")) return false;
         const body = typeof payload.body === "string" ? payload.body : "";
@@ -618,12 +701,12 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
       // Görsel anında yerel önizlemeyle eklenir; yükleme ve gönderim arka planda (hata olursa "Tekrar dene" ikisini de yineler)
       const heic = isHeic(file);
       const url = heic ? "" : URL.createObjectURL(file);
-      sendWith({}, { image: { url, width: 0, height: 0 } }, async () => ({ image_key: await uploadChatImage(file) }));
+      sendWith({}, { image: { url, width: 0, height: 0 } }, async () => ({ image_key: await uploadChatImage(await shrinkImage(file)) }));
       return;
     }
     setUploading(true);
     try {
-      const key = await uploadChatImage(file);
+      const key = await uploadChatImage(await shrinkImage(file));
       sendWith({ image_key: key });
     } catch (e) {
       setUploadError(e instanceof ApiError && e.message ? e.message : t("upload_failed"));
@@ -632,12 +715,72 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
     }
   }
 
-  function jumpTo(id: string) {
+  /** Mesaja kaydır ve kısa süre vurgula; ekranda yoksa false. */
+  function reveal(id: string) {
     const el = document.getElementById(`m-${id}`);
-    if (!el) return;
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
-    el.animate?.([{ opacity: 0.4 }, { opacity: 1 }], { duration: 700 });
+    const sc = scroller.current;
+    if (!el || !sc) return false;
+    atBottom.current = false;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    // Yalnızca mesaj alanı kaydırılır (scrollIntoView üst kapsayıcıları da kaydırıp başlığı ekrandan çıkarıyordu)
+    const offset = el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
+    sc.scrollTo({ top: Math.max(0, offset - (sc.clientHeight - el.offsetHeight) / 2), behavior: reduce ? "auto" : "smooth" });
+    setFlash({ id, n: Date.now() });
+    return true;
   }
+
+  /**
+   * Alıntıya, sabit şeride ya da "… sabitledi" satırına tıklanınca o mesaja gider. Mesaj yüklü değilse eski sayfalar
+   * (en fazla JUMP_PAGES sayfa) yüklenir; bulunamazsa ya da silinmişse "Mesaj artık mevcut değil" uyarısı gösterilir.
+   */
+  async function jumpTo(id: string, gone = false) {
+    if (gone) {
+      setToast(t("message_gone"));
+      return;
+    }
+    if (reveal(id) || jumping) return;
+    const has = (d: typeof q.data) => !!d?.pages.some((p) => p.items.some((x) => x.id === id));
+    let data = q.data;
+    if (!has(data)) {
+      setJumping(true);
+      try {
+        for (let i = 0; i < JUMP_PAGES && !has(data) && data?.pages.at(-1)?.next_cursor; i++) {
+          atBottom.current = false;
+          const r = await q.fetchNextPage();
+          if (r.isError) break;
+          data = r.data;
+        }
+      } finally {
+        setJumping(false);
+      }
+    }
+    if (!has(data)) {
+      setToast(t("message_gone"));
+      return;
+    }
+    // Yeni sayfalar çizildikten sonra kaydır
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    if (!reveal(id)) setToast(t("message_gone"));
+  }
+
+  useEffect(() => {
+    if (!flash) return;
+    const h = setTimeout(() => setFlash(null), 1800);
+    return () => clearTimeout(h);
+  }, [flash]);
+
+  /** Sabitle / sabitlemeyi kaldır (yanıt sohbeti/grubu döner; sistem mesajı WebSocket ile gelir). */
+  const pin = useMutation({
+    mutationFn: (messageId: string | null) =>
+      messageId
+        ? api<Conversation | Group>(`${base}/pin`, { method: "PUT", body: { message_id: messageId } })
+        : api<Conversation | Group>(`${base}/pin`, { method: "DELETE" }),
+    onSuccess: (out) => {
+      setPinned(qc, cid!, out.pinned ?? null);
+      touchLists();
+    },
+    onError: (e) => setToast(e instanceof ApiError && e.message ? e.message : t("pin_failed")),
+  });
 
   const closeMsgMenu = useCallback(() => setMsgMenu(null), []);
 
@@ -800,7 +943,7 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
       </header>
       ) : (
       <header className="flex items-center gap-3 bg-surface px-3 py-2.5 sm:px-4">
-        <Link href={gid ? "/messages?folder=groups" : "/messages"} className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-surface-2 lg:hidden" aria-label={t("back")}><ArrowLeft className="h-5 w-5" strokeWidth={1.8} /></Link>
+        <Link href="/messages" className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-surface-2 lg:hidden" aria-label={t("back")}><ArrowLeft className="h-5 w-5" strokeWidth={1.8} /></Link>
         {group ? (
           <>
             <Link href={`/messages/groups/${group.id}/info`} className="flex min-w-0 flex-1 items-center gap-3">
@@ -844,6 +987,33 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
         ) : null}
       </header>
       )}
+      {pinned && (
+        <div className="flex items-center gap-1 border-t border-line bg-surface pl-3 pr-1.5 sm:pl-4">
+          <button type="button" onClick={() => void jumpTo(pinned.message.id)} aria-label={t("pinned_go", { name: nameOf(pinned.message.sender_id) })}
+            className="flex min-h-12 min-w-0 flex-1 items-center gap-2.5 py-1.5 text-left">
+            <Pin className="h-4 w-4 shrink-0 rotate-45 text-accent-text" strokeWidth={2} aria-hidden />
+            <span className="min-w-0 flex-1 text-[13px] leading-snug">
+              <span className="block truncate font-semibold">
+                <span className="text-accent-text">{t("pinned_label")}</span>
+                <span aria-hidden className="text-ink-muted"> · </span>
+                {pinned.message.sender?.display_name ?? nameOf(pinned.message.sender_id)}
+              </span>
+              <span className="block truncate text-ink-muted">{isRemoved(pinned.message) ? t("removed") : quoteText(quoteOf(pinned.message))}</span>
+            </span>
+          </button>
+          {canPin && (
+            <button type="button" onClick={() => setConfirmUnpin(true)} aria-label={t("unpin")} title={t("unpin")}
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-muted hover:bg-surface-2 hover:text-ink">
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      )}
+      {jumping && (
+        <p className="absolute inset-x-0 top-[72px] z-30 mx-auto w-fit rounded-pill bg-ink px-3 py-1.5 text-[12.5px] font-semibold text-bg shadow-float" role="status">
+          {t("jump_loading")}
+        </p>
+      )}
 
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5"
         onScroll={(e) => {
@@ -864,10 +1034,19 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
               ? { user: m.sender ?? people.get(m.sender_id) ?? null, show: showDay || !prev || prev.sender_id !== m.sender_id || isSystem(prev) }
               : undefined;
             return (
-              <div key={m.id} className="flex flex-col gap-2.5">
+              <div key={m.id}
+                className={clsx("-mx-2 flex flex-col gap-2.5 rounded-box px-2 transition-colors duration-700", flash?.id === m.id ? "bg-accent-tint/70 duration-150" : "bg-transparent")}>
                 {showDay && <p className="my-2 text-center text-[13px] font-semibold text-ink-muted">{dayLabel(m.created_at, locale)}</p>}
                 {!gid && isCallRecord(m) ? (
                   <CallHistoryRow m={m} meId={meId} conversationId={conversation?.id} peer={other} canCall={canCall} dim={selecting} />
+                ) : isSystem(m) && m.system?.message_id && (m.system.code === "pinned" || m.system.code === "unpinned") && !selecting ? (
+                  // "Ayşe bir mesajı sabitledi": tıklanınca o mesaja gider
+                  <button type="button" id={`m-${m.id}`} onClick={() => void jumpTo(m.system!.message_id!)}
+                    className="mx-auto flex max-w-[44ch] items-center gap-1.5 rounded-pill px-3 py-1 text-center text-[13px] text-ink-muted hover:bg-surface hover:text-ink">
+                    <Pin className="h-3.5 w-3.5 shrink-0 rotate-45" strokeWidth={2} aria-hidden />
+                    <span>{systemText(m)}</span>
+                    <span className="sr-only"> — {t("show_message")}</span>
+                  </button>
                 ) : isSystem(m) ? (
                   <p id={`m-${m.id}`} className={clsx("mx-auto max-w-[44ch] px-3 text-center text-[13px] text-ink-muted", selecting && "opacity-60")}>
                     {systemText(m)}
@@ -1034,6 +1213,11 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
             ...(msgMenu.m.body ? [{ label: t("copy"), onClick: () => void navigator.clipboard?.writeText(msgMenu.m.body!) }] : []),
             ...(msgMenu.m.sender_id !== meId ? [{ label: t("report"), danger: true, onClick: () => setReporting(msgMenu.m.id) }] : []),
             ...(msgMenu.editable ? [{ label: t("edit"), onClick: () => startEdit(msgMenu.m) }] : []),
+            ...(canPin && !isSystem(msgMenu.m) && !isRemoved(msgMenu.m)
+              ? pinned?.message.id === msgMenu.m.id
+                ? [{ label: t("unpin"), onClick: () => pin.mutate(null) }]
+                : [{ label: t("pin"), onClick: () => pin.mutate(msgMenu.m.id) }]
+              : []),
             ...(msgMenu.m.sender_id === meId ? [
               { label: t("select"), onClick: () => startSelection(msgMenu.m.id) },
               { label: t("delete"), danger: true, onClick: () => setConfirmDelete([msgMenu.m.id]) },
@@ -1051,6 +1235,15 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
         cancelLabel={t("cancel")}
         onConfirm={() => confirmDelete && void deleteForEveryone(confirmDelete)}
         onClose={() => setConfirmDelete(null)}
+      />
+      <ConfirmDialog
+        open={confirmUnpin}
+        title={t("unpin_confirm")}
+        body={gid ? tg("unpin_confirm_body") : t("unpin_confirm_body", { name: otherName })}
+        confirmLabel={t("unpin")}
+        cancelLabel={t("cancel")}
+        onConfirm={() => pin.mutate(null)}
+        onClose={() => setConfirmUnpin(false)}
       />
       {toast && (
         <div role="alert" className="fixed inset-x-4 bottom-24 z-50 mx-auto flex max-w-sm items-center gap-2 rounded-box bg-ink px-4 py-3 text-[14.5px] text-bg shadow-float">

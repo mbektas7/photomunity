@@ -3,9 +3,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { api } from "./api";
-import { appendMessage, forgetGroup, isSystem, removeMessages, replaceMessage, setMessageReactions } from "./chat-cache";
+import { appendMessage, forgetGroup, isSystem, removeMessages, replaceMessage, setMessageReactions, setPinned } from "./chat-cache";
 import { useMe } from "./hooks";
-import type { CallOut, ChatMessage, Group, Reaction } from "./types";
+import type { CallOut, ChatMessage, Group, Pinned, Reaction } from "./types";
 
 /** Gruptan çıkarıldığımda ya da grup silindiğinde yayınlanan pencere olayı; mesajlar düzeni açık grubu kapatır ve uyarı gösterir. */
 export const GROUP_GONE_EVENT = "photomunity:group-gone";
@@ -76,6 +76,9 @@ export function RealtimeBridge() {
           qc.invalidateQueries({ queryKey: ["conversations"] });
           qc.invalidateQueries({ queryKey: ["conversation", e.conversation_id] });
           qc.invalidateQueries({ queryKey: ["messages-unread"] });
+        } else if (e.type === "pinned") {
+          // Sabitlenen mesaj değişti (ya da kaldırıldı): sohbet başlığındaki şerit güncellenir
+          setPinned(qc, e.conversation_id, (e.pinned ?? null) as Pinned | null);
         } else if (e.type === "read") {
           qc.invalidateQueries({ queryKey: ["conversation", e.conversation_id] });
         } else if (e.type === "call" && e.call) {
@@ -117,6 +120,9 @@ export function RealtimeBridge() {
           removeMessages(qc, gid, (e.ids ?? []) as string[]);
           qc.invalidateQueries({ queryKey: ["group", gid] });
           refreshLists();
+          break;
+        case "group_pinned":
+          setPinned(qc, gid, (e.pinned ?? null) as Pinned | null);
           break;
         case "group_read":
           qc.invalidateQueries({ queryKey: ["group-members", gid] });

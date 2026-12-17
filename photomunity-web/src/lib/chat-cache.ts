@@ -1,6 +1,6 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { ApiError } from "./api";
-import type { ChatMessage, MessagePageData, Reaction } from "./types";
+import type { ChatMessage, Conversation, Group, MessagePageData, Pinned, Reaction } from "./types";
 
 /** Sohbet önbelleğinde tek mesajın tepkilerini günceller (yanıt ya da WebSocket olayı). */
 export function setMessageReactions(qc: QueryClient, cid: string, mid: string, reactions: Reaction[]) {
@@ -43,6 +43,17 @@ export function removeMessages(qc: QueryClient, cid: string, ids: string[]) {
       })),
     };
   });
+  // Sabitlenmiş mesaj silindiyse sabitleme kalkar (sunucu da kaldırır ve olay yollar)
+  const unpin = <T extends { pinned?: Pinned | null }>(x: T | undefined) => (x?.pinned && gone.has(x.pinned.message.id) ? { ...x, pinned: null } : x);
+  qc.setQueryData<Conversation>(["conversation", cid], unpin);
+  qc.setQueryData<Group>(["group", cid], unpin);
+}
+
+/** Sohbetin/grubun sabitlenmiş mesajını önbellekte günceller (yanıt ya da "pinned"/"group_pinned" olayı). */
+export function setPinned(qc: QueryClient, cid: string, pinned: Pinned | null) {
+  const set = <T extends { pinned?: Pinned | null }>(x: T | undefined) => (x ? { ...x, pinned } : x);
+  qc.setQueryData<Conversation>(["conversation", cid], set);
+  qc.setQueryData<Group>(["group", cid], set);
 }
 
 /** Gövdesi, fotoğrafı, görseli, GIF'i ve konumu olmayan mesaj moderasyonla kaldırılmıştır. */
@@ -96,6 +107,31 @@ function release(m: PendingMessage | undefined) {
   if (m?.image?.url.startsWith("blob:")) URL.revokeObjectURL(m.image.url);
 }
 
+// Gönderilen görselin yerel önizlemesi, sunucudaki görsel yüklenene kadar sunucu mesajında gösterilir (titreme olmasın).
+const localImages = new Map<string, string>();
+
+/** Geçici mesajın yerel görselini sunucu mesajına devreder; en geç 2 dakika sonra bırakılır. */
+function handOffImage(serverId: string, p: PendingMessage | undefined) {
+  const url = p?.image?.url;
+  if (!url?.startsWith("blob:") || localImages.has(serverId)) return;
+  localImages.set(serverId, url);
+  setTimeout(() => releaseLocalImage(serverId), 120_000);
+}
+
+/** Sunucu mesajı için hâlâ tutulan yerel önizleme (yoksa undefined). */
+export function localImageOf(serverId: string) {
+  return localImages.get(serverId);
+}
+
+/** Sunucudaki görsel yüklendi: yerel önizleme bırakılır. */
+export function releaseLocalImage(serverId: string) {
+  const url = localImages.get(serverId);
+  if (!url) return;
+  localImages.delete(serverId);
+  // Aynı karede hâlâ çiziliyor olabilir; biraz sonra bırak
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 /** Geçici mesajı gönderir (ya da yeniden dener). Başarıda sunucu mesajıyla değiştirir; WebSocket yankısı appendMessage'da tekilleşir. */
 async function run(qc: QueryClient, cid: string, tempId: string) {
   const send = senders.get(tempId);
@@ -106,9 +142,11 @@ async function run(qc: QueryClient, cid: string, tempId: string) {
     const done = getPending(qc, cid).find((x) => x.id === tempId);
     senders.delete(tempId);
     rejecters.delete(tempId);
+    // Yerel görsel önizlemesi sunucu mesajına devredilir (WebSocket yankısı daha önce devralmış olabilir)
+    if (m.image) handOffImage(m.id, done);
+    else release(done);
     setPending(qc, cid, (list) => list.filter((x) => x.id !== tempId));
     appendMessage(qc, cid, m);
-    release(done);
   } catch (e) {
     if (rejecters.get(tempId)?.(e)) {
       discardPending(qc, cid, tempId);
@@ -162,6 +200,8 @@ export function visiblePending(server: ChatMessage[], pending: PendingMessage[])
     const hit = server.slice(start).find((m) => m.sender_id === p.sender_id && !claimed.has(m.id) && signature(m) === sig);
     if (!hit) return true;
     claimed.add(hit.id);
+    // Yankı geldi, yanıt henüz gelmedi: sunucu mesajı yüklenene kadar yerel önizlemeyi göstersin
+    if (hit.image) handOffImage(hit.id, p);
     return false;
   });
 }
@@ -201,6 +241,11 @@ export function replaceMessage(qc: QueryClient, cid: string, m: ChatMessage) {
   const patch = <T extends Listed>(x: T): T => (x.last_message?.id === m.id ? { ...x, last_message: { ...x.last_message, ...m } } : x);
   const patchAny = (d: unknown) => (Array.isArray(d) ? d.map((x) => (x && typeof x === "object" && "last_message" in x ? patch(x as Listed) : x)) : d && typeof d === "object" && "last_message" in d ? patch(d as Listed) : d);
   for (const key of [["conversations"], ["conversation", cid], ["groups"], ["group", cid]]) qc.setQueriesData({ queryKey: key }, patchAny);
+  // Sabitlenmiş mesaj düzenlendiyse sabit şerit de güncellenir
+  const pin = <T extends { pinned?: Pinned | null }>(x: T | undefined) =>
+    x?.pinned && x.pinned.message.id === m.id ? { ...x, pinned: { ...x.pinned, message: { ...x.pinned.message, ...m } } } : x;
+  qc.setQueryData<Conversation>(["conversation", cid], pin);
+  qc.setQueryData<Group>(["group", cid], pin);
 }
 
 /** Önbellekteki mesajı kimliğiyle bulur (düzenleme hatasında geri almak için). */

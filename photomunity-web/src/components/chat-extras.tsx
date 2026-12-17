@@ -4,7 +4,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import clsx from "clsx";
 import { Search, X } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { buttonClass } from "@/lib/button-class";
 import type { Gif, Reaction } from "@/lib/types";
@@ -141,6 +141,8 @@ export function ConfirmDialog({ open, title, body, confirmLabel, cancelLabel, on
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  // Aynı sayfada birden çok onay penceresi olabilir (silme, sabitlemeyi kaldırma): kimlikler tekil olsun
+  const uid = useId();
   useEffect(() => {
     if (open && !ref.current?.open) ref.current?.showModal();
     else if (!open && ref.current?.open) ref.current.close();
@@ -150,14 +152,14 @@ export function ConfirmDialog({ open, title, body, confirmLabel, cancelLabel, on
       ref={ref}
       onClose={onClose}
       onClick={(e) => e.target === e.currentTarget && ref.current?.close()}
-      aria-labelledby="confirm-title"
-      aria-describedby="confirm-body"
+      aria-labelledby={`${uid}-title`}
+      aria-describedby={`${uid}-body`}
       className="m-auto w-[min(400px,calc(100vw-2rem))] rounded-sheet bg-surface p-0 text-ink shadow-float backdrop:bg-black/50"
     >
       {/* İç kutu: arka plana tıklama ile pencere içindeki boşluğa tıklama ayırt edilsin */}
       <div className="p-6">
-        <h2 id="confirm-title" className="text-heading">{title}</h2>
-        <p id="confirm-body" className="mt-2 text-[15px] text-ink-muted">{body}</p>
+        <h2 id={`${uid}-title`} className="text-heading">{title}</h2>
+        <p id={`${uid}-body`} className="mt-2 text-[15px] text-ink-muted">{body}</p>
         <div className="mt-6 flex justify-end gap-3">
           <button type="button" autoFocus onClick={() => ref.current?.close()} className={buttonClass("ghost")}>{cancelLabel}</button>
           <button type="button" onClick={() => { onConfirm(); ref.current?.close(); }} className={buttonClass("danger")}>{confirmLabel}</button>

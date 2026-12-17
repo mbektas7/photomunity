@@ -956,7 +956,22 @@
     "profanity": "Your message wasn't sent because it contains profanity or insults. Edit it and try again.",
     "groups": "Groups",
     "drop_image": "Drop the image to send it",
-    "image_type_unsupported": "This image type can't be sent. Use JPEG, PNG, WebP or HEIC."
+    "image_type_unsupported": "This image type can't be sent. Use JPEG, PNG, WebP or HEIC.",
+    "new_message": "New message",
+    "new_message_to": "To:",
+    "back_to_messages": "Back to messages",
+    "requests_entry": "Requests ({count})",
+    "message_gone": "This message is no longer available",
+    "jump_to_quote": "Go to the quoted message from {name}",
+    "jump_loading": "Finding the message…",
+    "show_message": "show message",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "pinned_label": "Pinned",
+    "pinned_go": "Go to the pinned message ({name})",
+    "pin_failed": "Couldn't change the pinned message. Try again.",
+    "unpin_confirm": "Unpin this message?",
+    "unpin_confirm_body": "The message isn't deleted; it's just removed from the top of the chat. {name} will see this too."
   },
   "guide": {
     "title": "Guide",
@@ -2356,7 +2371,14 @@
     "gone_removed": "You were removed from the group.",
     "gone_deleted": "The group no longer exists.",
     "delete_confirm_one_body": "The message is deleted for everyone in the group. This can't be undone.",
-    "delete_confirm_many_body": "The messages are deleted for everyone in the group. This can't be undone."
+    "delete_confirm_many_body": "The messages are deleted for everyone in the group. This can't be undone.",
+    "group_sr": "Group",
+    "no_invites": "No pending group invites.",
+    "invites_heading": "Group invites",
+    "invites_sr": "{count, plural, one {# pending invite} other {# pending invites}}",
+    "sys_pinned": "{me, select, yes {You pinned a message} other {{actor} pinned a message}}",
+    "sys_unpinned": "{me, select, yes {You unpinned a message} other {{actor} unpinned a message}}",
+    "unpin_confirm_body": "The message isn't deleted; it's just removed from the top of the group. All members will see this."
   },
   "calls": {
     "video_call": "Video call",

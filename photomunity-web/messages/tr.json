@@ -956,7 +956,22 @@
     "profanity": "Mesajın küfür ya da hakaret içerdiği için gönderilmedi. Düzenleyip tekrar gönderebilirsin.",
     "groups": "Gruplar",
     "drop_image": "Göndermek için görseli bırak",
-    "image_type_unsupported": "Bu görsel türü gönderilemiyor. JPEG, PNG, WebP ya da HEIC kullan."
+    "image_type_unsupported": "Bu görsel türü gönderilemiyor. JPEG, PNG, WebP ya da HEIC kullan.",
+    "new_message": "Yeni mesaj",
+    "new_message_to": "Kime?",
+    "back_to_messages": "Mesajlara dön",
+    "requests_entry": "İstekler ({count})",
+    "message_gone": "Mesaj artık mevcut değil",
+    "jump_to_quote": "{name} kişisinin alıntılanan mesajına git",
+    "jump_loading": "Mesaj aranıyor…",
+    "show_message": "mesajı göster",
+    "pin": "Sabitle",
+    "unpin": "Sabitlemeyi kaldır",
+    "pinned_label": "Sabitlenmiş",
+    "pinned_go": "Sabitlenmiş mesaja git ({name})",
+    "pin_failed": "Sabitleme değiştirilemedi. Tekrar dene.",
+    "unpin_confirm": "Sabitleme kaldırılsın mı?",
+    "unpin_confirm_body": "Mesaj silinmez; yalnızca sohbetin üstünden kalkar. {name} de bunu görür."
   },
   "guide": {
     "title": "Rehber",
@@ -2356,7 +2371,14 @@
     "gone_removed": "Gruptan çıkarıldın.",
     "gone_deleted": "Grup artık yok.",
     "delete_confirm_one_body": "Mesaj gruptaki herkes için silinir. Bu işlem geri alınamaz.",
-    "delete_confirm_many_body": "Mesajlar gruptaki herkes için silinir. Bu işlem geri alınamaz."
+    "delete_confirm_many_body": "Mesajlar gruptaki herkes için silinir. Bu işlem geri alınamaz.",
+    "group_sr": "Grup",
+    "no_invites": "Bekleyen grup daveti yok.",
+    "invites_heading": "Grup davetleri",
+    "invites_sr": "{count} bekleyen davet",
+    "sys_pinned": "{me, select, yes {Bir mesajı sabitledin} other {{actor} bir mesajı sabitledi}}",
+    "sys_unpinned": "{me, select, yes {Bir mesajın sabitlemesini kaldırdın} other {{actor} bir mesajın sabitlemesini kaldırdı}}",
+    "unpin_confirm_body": "Mesaj silinmez; yalnızca grubun üstünden kalkar. Bunu tüm üyeler görür."
   },
   "calls": {
     "video_call": "Görüntülü arama",

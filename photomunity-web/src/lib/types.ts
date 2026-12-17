@@ -308,11 +308,13 @@ export type Conversation = {
   unread: number;
   last_message_at: string;
   other_last_read_at: string | null;
+  /** Sabitlenmiş mesaj (yoksa null) */
+  pinned?: Pinned | null;
 };
 export type MessagePageData = { items: ChatMessage[]; next_cursor: string | null };
 
 export type SystemEvent = {
-  code: "created" | "joined" | "left" | "removed" | "renamed" | "photo_changed" | "photo_removed" | "promoted" | "demoted" | "call";
+  code: "created" | "joined" | "left" | "removed" | "renamed" | "photo_changed" | "photo_removed" | "promoted" | "demoted" | "call" | "pinned" | "unpinned";
   /** İşlemi yapan; otomatik yönetici devrinde null */
   actor: UserCard | null;
   /** removed / promoted / demoted için etkilenen kişi */
@@ -321,7 +323,12 @@ export type SystemEvent = {
   name: string | null;
   /** code "call": birebir sohbette arama kaydı (actor = arayan) */
   call?: CallSummary | null;
+  /** code "pinned" / "unpinned": sabitlenen (sabitlemesi kaldırılan) mesaj */
+  message_id?: string | null;
 };
+
+/** Sohbette ya da grupta sabitlenmiş mesaj (her sohbette en fazla bir tane) */
+export type Pinned = { message: ChatMessage; pinned_by: UserCard; pinned_at: string };
 
 // ---------- Aramalar (LiveKit) ----------
 export type CallKind = "video" | "audio";
@@ -370,6 +377,8 @@ export type Group = {
   members_preview: UserCard[];
   last_message: ChatMessage | null;
   unread: number;
+  /** Sabitlenmiş mesaj (davetliye gösterilmez) */
+  pinned?: Pinned | null;
 };
 
 export type InviteSkip = { username: string; code: "not_found" | "cannot_message" | "already_member" | "already_invited" | string };

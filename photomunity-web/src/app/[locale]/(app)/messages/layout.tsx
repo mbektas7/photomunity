@@ -1,12 +1,12 @@
 "use client";
 
 import clsx from "clsx";
-import { AlertCircle, X } from "lucide-react";
+import { AlertCircle, ArrowLeft, SquarePen, UsersRound, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { GroupList } from "@/components/groups";
-import { ConversationList, RequestsBanner, useMessageUnread } from "@/components/messages";
+import { GroupInvites } from "@/components/groups";
+import { ConversationList, InboxList, useMessageUnread } from "@/components/messages";
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { useMe } from "@/lib/hooks";
 import { HowItWorks } from "@/components/intro";
@@ -28,13 +28,17 @@ function Shell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const params = useParams<{ id?: string; gid?: string }>();
   const folderParam = useSearchParams().get("folder");
-  // Grup ekranındayken liste varsayılan olarak "Gruplar" sekmesini gösterir
-  const folder: "inbox" | "requests" | "groups" =
-    folderParam === "requests" ? "requests" : folderParam === "groups" || (!folderParam && pathname.startsWith("/messages/groups")) ? "groups" : "inbox";
+  // Tek liste (sohbetler + gruplar). İstekler ve grup davetleri ayrı görünümde açılır.
+  // Eski "?folder=groups" / "?folder=inbox" bağlantıları tek listeye düşer.
+  const view: "all" | "requests" | "invites" = folderParam === "requests" ? "requests" : folderParam === "invites" ? "invites" : "all";
   const [toast, setToast] = useState<string | null>(null);
   const { data: me, isLoading } = useMe();
   const unread = useMessageUnread(!!me);
   const atRoot = pathname === "/messages";
+  // Liste yalnızca istemcide çizilir: oturum bilgisi sunucuda yok, hidrasyon sırasında önbellekte olabilir (uyuşmazlık olmasın)
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const user = mounted ? me : undefined;
 
   useEffect(() => {
     if (!isLoading && !me) router.replace(`/login?next=${encodeURIComponent(pathname)}`);
@@ -46,7 +50,7 @@ function Shell({ children }: { children: React.ReactNode }) {
       const { groupId, reason } = (e as CustomEvent<GroupGoneDetail>).detail;
       if (!window.location.pathname.includes(`/messages/groups/${groupId}`)) return;
       setToast(reason === "deleted" ? tg("gone_deleted") : tg("gone_removed"));
-      router.replace("/messages?folder=groups");
+      router.replace("/messages");
     };
     window.addEventListener(GROUP_GONE_EVENT, onGone);
     return () => window.removeEventListener(GROUP_GONE_EVENT, onGone);
@@ -58,36 +62,33 @@ function Shell({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(id);
   }, [toast]);
 
-  const groupBadge = (unread.data?.groups ?? 0) + (unread.data?.group_invites ?? 0);
-
   return (
     <div data-fullbleed className="mx-auto grid h-[calc(100dvh-4rem-4.5rem)] max-w-[1200px] gap-4 px-0 pb-3 md:h-[calc(100dvh-5rem)] lg:grid-cols-[360px_minmax(0,1fr)] lg:px-6">
       <aside className={clsx("flex min-h-0 flex-col overflow-hidden lg:rounded-card lg:bg-surface", !atRoot && "hidden lg:flex")}>
-        <div className="px-4 pb-3 pt-6">
-          <h1 className="flex items-center gap-3 text-title">{t("title")} <HowItWorks module="messages" /></h1>
-          <div className="mt-4 flex gap-1">
-            {(["inbox", "requests", "groups"] as const).map((f) => (
-              <Link
-                key={f}
-                href={f === "inbox" ? `${pathname}?folder=inbox` : `${pathname}?folder=${f}`}
-                aria-current={folder === f ? "page" : undefined}
-                className={clsx("flex h-11 items-center gap-1.5 rounded-pill px-4 text-[14.5px] font-semibold", folder === f ? "bg-accent-tint text-accent-text" : "text-ink-muted hover:text-ink")}
-              >
-                {t(f)}
-                {f === "requests" && (unread.data?.requests ?? 0) > 0 && (
-                  <span className={clsx("rounded-full px-1.5 text-[11px] font-semibold", "bg-accent text-accent-ink")}>{unread.data?.requests}</span>
-                )}
-                {f === "groups" && groupBadge > 0 && (
-                  <span className="rounded-full bg-accent px-1.5 text-[11px] font-semibold text-accent-ink">{groupBadge}</span>
-                )}
-              </Link>
-            ))}
+        {view === "all" ? (
+          <div className="flex items-center gap-2 px-4 pb-3 pt-6">
+            <h1 className="flex min-w-0 flex-1 items-center gap-3 text-title">{t("title")} <HowItWorks module="messages" /></h1>
+            <Link href="/messages/new" aria-label={t("new_message")} title={t("new_message")}
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink hover:bg-surface-2">
+              <SquarePen className="h-5 w-5" strokeWidth={1.9} aria-hidden />
+            </Link>
+            <Link href="/messages/groups/new" aria-label={tg("new_group")} title={tg("new_group")}
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink hover:bg-surface-2">
+              <UsersRound className="h-5 w-5" strokeWidth={1.9} aria-hidden />
+            </Link>
           </div>
-        </div>
+        ) : (
+          <div className="flex items-center gap-2 px-2 pb-2 pt-5">
+            <Link href="/messages" aria-label={t("back_to_messages")} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-surface-2">
+              <ArrowLeft className="h-5 w-5" strokeWidth={1.8} aria-hidden />
+            </Link>
+            <h1 className="min-w-0 flex-1 truncate text-[19px] font-bold">{view === "requests" ? t("requests") : tg("invites_heading")}</h1>
+          </div>
+        )}
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {me && folder === "inbox" && <RequestsBanner unreadRequests={unread.data?.requests ?? 0} />}
-          {me && folder !== "groups" && <ConversationList folder={folder} meId={me.id} activeId={params.id} />}
-          {me && folder === "groups" && <GroupList meId={me.id} activeId={params.gid} />}
+          {user && view === "all" && <InboxList meId={user.id} activeId={params.id ?? params.gid} unreadRequests={unread.data?.requests ?? 0} />}
+          {user && view === "requests" && <ConversationList folder="requests" meId={user.id} activeId={params.id} />}
+          {user && view === "invites" && <GroupInvites />}
         </div>
       </aside>
       <section className={clsx("min-h-0 overflow-hidden bg-bg lg:rounded-card", atRoot && "hidden lg:block")}>{children}</section>

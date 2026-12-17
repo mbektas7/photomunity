@@ -2,14 +2,13 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ArrowLeft, BellOff, Camera, Check, MoreHorizontal, Search, Shield, Trash2, UserPlus, X } from "lucide-react";
-import { useLocale, useTranslations } from "next-intl";
+import { ArrowLeft, Camera, Check, MoreHorizontal, Search, Shield, Trash2, UserPlus, X } from "lucide-react";
+import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link, useRouter } from "@/i18n/navigation";
 import { ApiError, api, uploadToStorage } from "@/lib/api";
 import { isRemoved, isSystem } from "@/lib/chat-cache";
 import { initials } from "@/lib/format";
-import { relativeTime } from "@/lib/relative-time";
 import type { ChatMessage, Group, GroupMember, InviteSkip, UserCard } from "@/lib/types";
 import { Avatar } from "./Avatar";
 import { ConfirmDialog } from "./chat-extras";
@@ -67,6 +66,8 @@ export function useSystemText(meId: string | undefined) {
       case "photo_removed": return t("sys_photo_removed", { me, actor });
       case "promoted": return s.actor ? t("sys_promoted", { me, tme, actor, target }) : t("sys_promoted_auto", { tme, target });
       case "demoted": return t("sys_demoted", { me, tme, actor, target });
+      case "pinned": return t("sys_pinned", { me, actor });
+      case "unpinned": return t("sys_unpinned", { me, actor });
       default: return "";
     }
   };
@@ -93,7 +94,7 @@ export function useGroupInvites(enabled = true) {
 
 // ---------- Liste ----------
 
-function GroupPreview({ g, meId }: { g: Group; meId?: string }) {
+export function GroupPreview({ g, meId }: { g: Group; meId?: string }) {
   const t = useTranslations("messages");
   const systemText = useSystemText(meId);
   const m = g.last_message;
@@ -104,66 +105,16 @@ function GroupPreview({ g, meId }: { g: Group; meId?: string }) {
   return <>{who ? `${who}: ${body}` : body}</>;
 }
 
-/** "Gruplar" sekmesi: bekleyen davetler (Kabul et / Reddet) ve gruplarım. */
-export function GroupList({ meId, activeId }: { meId?: string; activeId?: string }) {
+/** Bekleyen grup davetleri (Kabul et / Reddet); mesaj listesindeki "Grup davetleri" girişinden açılır. */
+export function GroupInvites() {
   const t = useTranslations("groups");
-  const locale = useLocale();
-  const groups = useGroups();
   const invites = useGroupInvites();
-  const list = groups.data ?? [];
   const pending = invites.data ?? [];
+  if (invites.isSuccess && pending.length === 0) return <p className="px-4 py-8 text-[15px] text-ink-muted">{t("no_invites")}</p>;
   return (
-    <div>
-      <div className="px-3 pb-2">
-        <Link href="/messages/groups/new" className={buttonClass("secondary", "w-full")}>
-          <UserPlus className="h-[18px] w-[18px]" aria-hidden /> {t("new_group")}
-        </Link>
-      </div>
-      {pending.length > 0 && (
-        <section aria-labelledby="group-invites-h" className="px-3 pb-3">
-          <h2 id="group-invites-h" className="px-1 pb-2 pt-1 text-[13px] font-bold uppercase tracking-wide text-ink-muted">
-            {t("invites_title", { count: pending.length })}
-          </h2>
-          <ul className="flex flex-col gap-2">
-            {pending.map((g) => <InviteCard key={g.id} g={g} />)}
-          </ul>
-        </section>
-      )}
-      {groups.isSuccess && list.length === 0 && <p className="px-4 py-8 text-[15px] text-ink-muted">{t("empty")}</p>}
-      <ul>
-        {list.map((g) => (
-          <li key={g.id}>
-            <Link
-              href={`/messages/groups/${g.id}`}
-              aria-current={activeId === g.id ? "page" : undefined}
-              className={clsx("flex items-center gap-3 px-4 py-3 transition-colors hover:bg-surface-2", activeId === g.id && "bg-accent-tint")}
-            >
-              <GroupAvatar group={g} size={46} />
-              <span className="min-w-0 flex-1">
-                <span className="flex items-baseline justify-between gap-2">
-                  <span className={clsx("flex min-w-0 items-center gap-1.5 text-[15px]", g.unread ? "font-semibold" : "font-medium")}>
-                    <span className="truncate">{g.name}</span>
-                    {g.muted && <BellOff className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-label={t("muted")} />}
-                  </span>
-                  <span className="shrink-0 text-xs text-ink-muted">{relativeTime(g.last_message_at, locale)}</span>
-                </span>
-                <span className="flex items-center gap-2">
-                  <span className={clsx("min-w-0 flex-1 truncate text-sm", g.unread ? "text-ink" : "text-ink-muted")}>
-                    <GroupPreview g={g} meId={meId} />
-                  </span>
-                  {g.unread > 0 && (
-                    <span className={clsx("tnum h-5 min-w-5 shrink-0 rounded-full px-1.5 text-center text-[11px] font-semibold leading-5", g.muted ? "bg-surface-2 text-ink-muted" : "bg-accent text-accent-ink")}>
-                      <span className="sr-only">{t("unread_sr", { count: g.unread })}</span>
-                      <span aria-hidden>{g.unread}</span>
-                    </span>
-                  )}
-                </span>
-              </span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <ul className="flex flex-col gap-2 px-3 pb-3" aria-busy={invites.isLoading}>
+      {pending.map((g) => <InviteCard key={g.id} g={g} />)}
+    </ul>
   );
 }
 
@@ -345,7 +296,7 @@ export function NewGroup({ meId }: { meId: string }) {
   if (done) {
     return (
       <div className="flex h-full flex-col overflow-y-auto">
-        <Header title={t("new_group")} back="/messages?folder=groups" />
+        <Header title={t("new_group")} back="/messages" />
         <div className="flex flex-col gap-4 px-4 py-6 sm:px-6">
           <Notice tone="success">{t("created", { name: done.group.name })}</Notice>
           {done.skipped.length > 0 && (
@@ -365,7 +316,7 @@ export function NewGroup({ meId }: { meId: string }) {
 
   return (
     <div className="flex h-full flex-col">
-      <Header title={t("new_group")} back="/messages?folder=groups" />
+      <Header title={t("new_group")} back="/messages" />
       <form
         className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 py-6 sm:px-6"
         onSubmit={(e) => { e.preventDefault(); if (name.trim()) create.mutate(); }}
@@ -414,7 +365,7 @@ export function NewGroup({ meId }: { meId: string }) {
   );
 }
 
-function Header({ title, back, children }: { title: string; back: string; children?: React.ReactNode }) {
+export function Header({ title, back, children }: { title: string; back: string; children?: React.ReactNode }) {
   const t = useTranslations("messages");
   return (
     <header className="flex min-h-[63px] shrink-0 items-center gap-3 bg-surface px-3 py-2.5 sm:px-4">
@@ -502,7 +453,7 @@ export function GroupInfo({ group, meId }: { group: Group; meId: string }) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["groups"] });
       qc.invalidateQueries({ queryKey: ["messages-unread"] });
-      router.replace("/messages?folder=groups");
+      router.replace("/messages");
     },
     onError: fail,
   });
@@ -735,7 +686,7 @@ export function GroupMissing({ error }: { error: unknown }) {
   return (
     <div className="flex flex-col items-start gap-4 p-6">
       <Notice tone="error">{notFound ? t("not_found") : error instanceof ApiError && error.message ? error.message : t("error")}</Notice>
-      <Link href="/messages?folder=groups" className={buttonClass("secondary")}>{t("back_to_groups")}</Link>
+      <Link href="/messages" className={buttonClass("secondary")}>{t("back_to_groups")}</Link>
     </div>
   );
 }
