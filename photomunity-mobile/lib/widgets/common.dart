@@ -9,6 +9,9 @@ import '../core/theme.dart';
 @visibleForTesting
 Widget Function(String url, BoxFit fit)? debugNetImage;
 
+/// Testlerde [debugNetImage] ayarlıysa true (uygulama kodu bunu okuyabilir).
+bool get usesDebugNetImage => debugNetImage != null;
+
 class Avatar extends StatelessWidget {
   const Avatar({super.key, required this.name, this.url, this.size = 40});
   final String name;

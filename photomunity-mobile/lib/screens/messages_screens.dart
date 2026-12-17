@@ -2308,7 +2308,7 @@ class _ChatNetImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = local;
-    if (l == null || debugNetImage != null) return NetPhoto(url: url);
+    if (l == null || usesDebugNetImage) return NetPhoto(url: url);
     return CachedNetworkImage(
       imageUrl: url,
       fit: BoxFit.cover,
