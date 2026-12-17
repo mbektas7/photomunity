@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response
+from fastapi.responses import HTMLResponse
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, delete, func, or_, select, update
@@ -832,3 +833,16 @@ async def action_log(kind: Literal["moderation", "user", "content", "announcemen
     return Paged(items=[{"id": r.id, "action": r.action, "kind": r.kind, "target_type": r.target_type, "target_id": r.target_id,
                          "target_label": r.target_label, "note": r.note, "created_at": r.created_at,
                          "admin": UserCard.model_validate(r.admin) if r.admin else None} for r in rows], total=total)
+
+
+# ---------------------------------------------------------------- haftalık özet önizleme
+@router.get("/digest/preview", response_class=HTMLResponse)
+async def digest_preview(username: str = Query(..., min_length=1, max_length=30), _: User = Depends(require_admin),
+                         db: AsyncSession = Depends(get_db)):
+    """Kullanıcının bu haftaki özet e-postası (gönderilmez). Gösterilecek bir şey yoksa bu da belirtilir."""
+    from app.services.digest import build_digest, render_preview
+
+    user = await db.scalar(select(User).where(User.username == username.strip().lstrip("@").lower()))
+    if not user:
+        raise AppError(404, "not_found")
+    return HTMLResponse(render_preview(user, await build_digest(db, user)))

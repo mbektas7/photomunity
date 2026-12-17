@@ -114,6 +114,18 @@ class Settings(BaseSettings):
     weather_timeout_seconds: float = 5.0
     weather_cloud_alert_percent: int = 40  # hedef saatte bulut bu oranı geçerse bir kez uyarı gider
 
+    # Yapay zekâ etiketleri (Claude). Anahtar yoksa etiketleme sessizce atlanır; yüklemeler etkilenmez.
+    anthropic_api_key: str = ""
+    ai_tag_model: str = "claude-opus-5-5"
+    ai_tag_daily_limit: int = 2000       # UTC günü başına en fazla bu kadar deneme (maliyet sınırı)
+    ai_tag_backfill_batch: int = 20      # 10 dakikada bir, etiketsiz eski karelerden bu kadarı kuyruğa alınır
+    ai_tag_timeout_seconds: float = 90.0
+
+    # Haftalık e-posta özeti. Doluysa List-Unsubscribe başlığı tek tıkla abonelikten çıkma için
+    # doğrudan API'yi gösterir (ör. https://api.photomunity.com/api/v1); boşsa yalnız web bağlantısı kullanılır.
+    api_public_url: str = ""
+    digest_batch_size: int = 200
+
     @model_validator(mode="after")
     def _production_guard(self) -> "Settings":
         """Üretimde geliştirme varsayılanlarıyla açılmayı engeller."""

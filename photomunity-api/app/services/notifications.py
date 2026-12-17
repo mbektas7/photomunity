@@ -47,6 +47,7 @@ PUSH_DEFAULTS: dict[str, bool] = {
 # E-posta tercihleri (yalnız bilgilendirme e-postaları; hesap güvenliği e-postaları kapatılamaz)
 EMAIL_DEFAULTS: dict[str, bool] = {
     "contest_updated": True,
+    "weekly_digest": True,  # pazartesi sabahı haftalık özet
 }
 
 TEXT: dict[str, dict[str, str]] = {

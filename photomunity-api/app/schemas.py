@@ -310,6 +310,8 @@ class PhotoDetail(PhotoCard):
     can_comment: bool = False  # bakan kişi şu an yorum yazabilir mi
     license: str = "all_rights"
     downloads_disabled: bool = False
+    # Yapay zekâ etiketleri, isteğin diline göre (Accept-Language), sahibinin kaldırdıkları hariç; en fazla 12
+    ai_tags: list[str] = Field(default_factory=list)
 
 
 class CommentIn(BaseModel):

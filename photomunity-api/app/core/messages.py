@@ -10,6 +10,7 @@ MESSAGES: dict[str, dict[str, str]] = {
     "username_taken": {"tr": "Bu kullanıcı adı alınmış.", "en": "This username is taken."},
     "account_disabled": {"tr": "Hesap devre dışı.", "en": "Account is disabled."},
     "invalid_link": {"tr": "Bağlantı geçersiz veya süresi dolmuş.", "en": "Link is invalid or expired."},
+    "query_too_short": {"tr": "Arama en az 2 karakter olmalı.", "en": "Search must be at least 2 characters."},
     "not_found": {"tr": "Bulunamadı.", "en": "Not found."},
     "forbidden": {"tr": "Bu işlem için yetkiniz yok.", "en": "You are not allowed to do this."},
     "private_profile": {"tr": "Bu profil kapalı; fotoğrafları görmek için takip edin.", "en": "This profile is private; follow to see photos."},

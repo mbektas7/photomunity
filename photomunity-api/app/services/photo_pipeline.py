@@ -7,13 +7,14 @@ from starlette.concurrency import run_in_threadpool
 from app.core import database
 from app.core.config import get_settings
 from app.core.security import utcnow
-from app.models import Photo, PhotoExif, PhotoStatus
+from app.models import Photo, PhotoExif, PhotoStatus, User
 from app.services import storage
 from app.services.exif import extract_exif
 from app.services.imaging import build_variants
 from app.services.moderation import moderate
 from app.services.notifications import deliver, notify
 from app.services.quality import analyze_image
+from app.services.search import set_search_text
 
 log = logging.getLogger("photomunity.pipeline")
 
@@ -62,11 +63,13 @@ async def process_photo(photo_id: uuid.UUID) -> PhotoStatus | None:
             await run_in_threadpool(storage.put_object, key, v.data, "image/webp")
             stored[name] = {"key": key, "width": v.width, "height": v.height}
 
-        db.add(PhotoExif(photo_id=photo.id, **exif))
+        exif_row = PhotoExif(photo_id=photo.id, **exif)
+        db.add(exif_row)
         photo.variants = stored
         photo.rejection_codes = []
         photo.status = PhotoStatus.published
         photo.published_at = utcnow()
+        set_search_text(photo, await db.get(User, photo.user_id), exif_row)
         n = await notify(db, user_id=photo.user_id, type="photo_published", photo_id=photo.id)
         await db.commit()
         if n:

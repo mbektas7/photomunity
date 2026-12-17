@@ -20,6 +20,7 @@ from app.schemas import (
 from app.services import storage
 from app.services.notifications import deliver, notify
 from app.services.photo_pipeline import process_photo
+from app.services.search import localized_ai_tags, normalize, set_search_text
 from app.services.ratelimit import rate_limit
 
 router = APIRouter(tags=["photos"])
@@ -149,14 +150,23 @@ async def complete_upload(photo_id: uuid.UUID, body: PhotoMetaIn, request: Reque
     if body.downloads_disabled is None:
         photo.downloads_disabled = bool(user.default_downloads_disabled)
     photo.status = PhotoStatus.processing
+    set_search_text(photo, photo.user, photo.exif)
     await db.commit()
 
     arq = getattr(request.app.state, "arq", None)
     if arq:
         await arq.enqueue_job("process_photo_job", str(photo.id))
     else:  # Redis yoksa (geliştirme/test) aynı süreçte işle
-        background.add_task(process_photo, photo.id)
+        background.add_task(_process_and_tag, photo.id)
     return await _detail(db, photo, user, request_locale(request))
+
+
+async def _process_and_tag(photo_id: uuid.UUID) -> None:
+    """Redis/worker yokken: işleme + (anahtar tanımlıysa) yapay zekâ etiketleri."""
+    from app.services.ai_tags import tag_photo
+
+    if await process_photo(photo_id) == PhotoStatus.published:
+        await tag_photo(photo_id)
 
 
 def _apply_rev7(photo: Photo, body) -> None:
@@ -204,6 +214,7 @@ async def _detail(db: AsyncSession, photo: Photo, viewer: User | None, locale: s
         comment_count=await comment_count(db, photo) if (photo.comment_policy or "everyone") != "off" else 0,
         can_comment=await can_comment(db, photo, viewer),
         license=photo.license or "all_rights", downloads_disabled=bool(photo.downloads_disabled),
+        ai_tags=localized_ai_tags(photo, locale),
     )
 
 
@@ -227,7 +238,27 @@ async def update_photo(photo_id: uuid.UUID, body: PhotoUpdate, request: Request,
     if body.comment_policy:
         photo.comment_policy = body.comment_policy
     _apply_rev7(photo, body)
+    set_search_text(photo, photo.user, photo.exif)
     await db.commit()
+    return await _detail(db, await _load(db, photo_id), user, request_locale(request))
+
+
+@router.delete("/photos/{photo_id}/ai-tags", response_model=PhotoDetail)
+async def remove_ai_tag(photo_id: uuid.UUID, request: Request, tag: str = Query(..., min_length=1, max_length=80),
+                        user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Sahibi yanlış bir YZ etiketini kaldırır; etiket her iki dilde de gizlenir. Olmayan etiket sessizce yok sayılır."""
+    photo = await _load(db, photo_id)
+    if photo.user_id != user.id:
+        raise AppError(403, "forbidden")
+    target = normalize(tag)
+    hidden = list(photo.ai_tags_hidden or [])
+    for t in photo.ai_tags or []:
+        if isinstance(t, dict) and target in (normalize(t.get("tr")), normalize(t.get("en"))):
+            hidden += [v for v in (t.get("tr"), t.get("en")) if v and v not in hidden]
+    if hidden != list(photo.ai_tags_hidden or []):
+        photo.ai_tags_hidden = hidden
+        set_search_text(photo, photo.user, photo.exif)
+        await db.commit()
     return await _detail(db, await _load(db, photo_id), user, request_locale(request))
 
 

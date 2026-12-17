@@ -82,6 +82,8 @@ class User(Base):
     default_downloads_disabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Kimler arayabilir: everyone (kabul edilmiş sohbeti olan herkes) | following (yalnız takip ettiklerim) | nobody
     call_permission: Mapped[str] = mapped_column(String(10), default="everyone", server_default="everyone")
+    # Haftalık özetin en son gönderildiği ISO hafta (ör. "2026-W51"); aynı hafta ikinci kez gönderilmez
+    last_digest_week: Mapped[str | None] = mapped_column(String(8))
     created_at: Mapped[datetime] = _created()
 
     @property
@@ -166,6 +168,13 @@ class Photo(Base):
     # Kullanım hakları: all_rights | cc_by | cc_by_nc | contact
     license: Mapped[str] = mapped_column(String(12), default="all_rights", server_default="all_rights")
     downloads_disabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Yapay zekâ etiketleri: [{"tr": "sis", "en": "fog"}, ...]; sahibinin kaldırdıkları ai_tags_hidden'da (her iki dildeki metin)
+    ai_tags: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    ai_tags_hidden: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    ai_tagged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ai_tag_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    # Arama için normalleştirilmiş metin (başlık, açıklama, etiketler, YZ etiketleri, yer, kamera/lens, fotoğrafçı)
+    search_text: Mapped[str] = mapped_column(Text, default="", server_default="")
 
     user: Mapped[User] = relationship(lazy="raise")
     # Silmede yüklü EXIF satırı da silinir (cascade yokken SQLAlchemy photo_id'yi boşaltmaya çalışıp hata veriyordu)

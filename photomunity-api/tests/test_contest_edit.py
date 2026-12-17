@@ -82,7 +82,7 @@ async def test_edit_published_contest_notifies_and_emails(client, fake_storage, 
 
     # E-posta tercihi kapatılınca e-posta gitmez (uygulama içi bildirim yine gelir)
     s = (await client.patch("/me/notification-settings", headers=entrants[1], json={"email": {"contest_updated": False}})).json()
-    assert s["email"] == {"contest_updated": False} and s["push"]["contest_updated"] is True
+    assert s["email"] == {"contest_updated": False, "weekly_digest": True} and s["push"]["contest_updated"] is True
     outbox.clear()
     r = await client.patch(f"/contests/{cid}", headers=owner, json={"prizes": [{"rank": 1, "title": "Yeni ödül"}]})
     assert r.status_code == 200 and [p["title"] for p in r.json()["prizes"]] == ["Yeni ödül"]

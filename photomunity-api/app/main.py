@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import (
     admin, auth, billing, calls, collections, comments, communities, contests, critiques, events, gear, groups, guides, map, messaging, moderation,
-    notifications, photos, plans, stats, themes, users,
+    notifications, photos, plans, search, stats, themes, unsubscribe, users,
 )
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
@@ -44,7 +44,8 @@ register_error_handlers(app)
 for router in (auth.router, users.router, photos.router, notifications.router, moderation.router,
                communities.router, contests.router, messaging.router, groups.router, calls.router, map.router, guides.router, billing.router, stats.router,
                admin.router, admin.public, comments.router,
-               themes.router, themes.admin_router, critiques.router, collections.router, events.router, plans.router, plans.shared_router, gear.router):
+               themes.router, themes.admin_router, critiques.router, collections.router, events.router, plans.router, plans.shared_router, gear.router,
+               search.router, unsubscribe.router):
     app.include_router(router, prefix=settings.api_prefix)
 
 

@@ -7,6 +7,7 @@ os.environ["ENVIRONMENT"] = "test"
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_db}"
 os.environ["S3_ENDPOINT_URL"] = "http://localhost:9000"
 os.environ["RATE_LIMIT_ENABLED"] = "false"
+os.environ["ANTHROPIC_API_KEY"] = ""  # testler gerçek Claude çağrısı yapmaz
 
 import numpy as np  # noqa: E402
 import pytest  # noqa: E402

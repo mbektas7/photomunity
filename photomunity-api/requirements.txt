@@ -16,3 +16,4 @@ pillow-heif==0.21.0
 numpy==2.2.0
 opencv-python-headless==4.10.0.84
 arq==0.26.1
+anthropic==2.22.0  # yapay zekâ etiketleri (Claude)

@@ -10,14 +10,45 @@ from sqlalchemy.orm import selectinload
 from app.core import database
 from app.core.config import get_settings
 from app.core.security import utcnow
-from app.models import Contest, Subscription, User
+from app.models import Contest, PhotoStatus, Subscription, User
 from app.services.contests import finalize_if_due, notify_members
 from app.services.notifications import deliver
 from app.services.photo_pipeline import process_photo
 
 
 async def process_photo_job(ctx, photo_id: str):
-    return await process_photo(uuid.UUID(photo_id))
+    status = await process_photo(uuid.UUID(photo_id))
+    if status == PhotoStatus.published:
+        from app.services.ai_tags import configured
+
+        if configured():
+            await ctx["redis"].enqueue_job("ai_tag_job", photo_id, _job_id=f"ai_tag:{photo_id}")
+    return status
+
+
+async def ai_tag_job(ctx, photo_id: str):
+    """Yayınlanan kare için Claude ile arama etiketleri (anahtar yoksa sessizce atlanır)."""
+    from app.services.ai_tags import tag_photo
+
+    return await tag_photo(uuid.UUID(photo_id))
+
+
+async def ai_tag_backfill_tick(ctx):
+    """10 dakikada bir: etiketsiz yayındaki karelerden küçük bir grubu kuyruğa alır (günlük sınır gözetilir)."""
+    from app.services.ai_tags import backfill_batch
+
+    async with database.SessionLocal() as db:
+        ids = await backfill_batch(db, utcnow())
+    for pid in ids:
+        await ctx["redis"].enqueue_job("ai_tag_job", str(pid), _job_id=f"ai_tag:{pid}")
+    return len(ids)
+
+
+async def weekly_digest_tick(ctx):
+    """Pazartesi 06:00 UTC (09:00 İstanbul): haftalık e-posta özeti. Hafta başına kullanıcı başına bir kez."""
+    from app.services.digest import run_weekly_digest
+
+    return await run_weekly_digest(utcnow())
 
 
 async def contest_tick(ctx):
@@ -108,7 +139,7 @@ async def startup(ctx):
 
 
 class WorkerSettings:
-    functions = [process_photo_job]
+    functions = [process_photo_job, ai_tag_job]
     on_startup = startup
     cron_jobs = [
         cron(call_tick, second={0, 20, 40}),
@@ -117,6 +148,9 @@ class WorkerSettings:
         cron(theme_tick, minute=set(range(1, 60, 5))),
         cron(reminder_tick, minute=set(range(2, 60, 5))),
         cron(plan_weather_tick, minute={23}),
+        cron(ai_tag_backfill_tick, minute=set(range(4, 60, 10))),
+        # Uzun sürebilir: büyük kullanıcı sayısında job_timeout'u aşmaması için kendi süresi
+        cron(weekly_digest_tick, weekday=0, hour=6, minute=0, timeout=3 * 3600, unique=True),
     ]
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
     max_jobs = 4

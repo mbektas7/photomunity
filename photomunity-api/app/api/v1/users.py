@@ -72,8 +72,13 @@ async def update_me(body: MeUpdate, user: User = Depends(get_current_user), db: 
     if "onboarding_done" in data:
         done = data.pop("onboarding_done")
         user.onboarding_done_at = (user.onboarding_done_at or utcnow()) if done else None
+    renamed = any(k in data and data[k] != getattr(user, k) for k in ("username", "display_name"))
     for key, value in data.items():
         setattr(user, key, value)
+    if renamed:  # fotoğrafçı adıyla arama için karelerin arama metni yenilenir
+        from app.services.search import refresh_user_photos
+
+        await refresh_user_photos(db, user)
     await db.commit()
     await db.refresh(user)
     return await _me_detail(db, user)
