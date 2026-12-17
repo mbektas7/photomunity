@@ -136,11 +136,22 @@ async def startup(ctx):
         hub.redis = from_url(get_settings().redis_url)
     except Exception:
         hub.redis = None
+    # Panelden girilen entegrasyon ayarları; API ile aynı şekilde 60 sn'de bir yenilenir
+    from app.services import app_settings
+
+    await app_settings.start()
+
+
+async def shutdown(ctx):
+    from app.services import app_settings
+
+    await app_settings.stop()
 
 
 class WorkerSettings:
     functions = [process_photo_job, ai_tag_job]
     on_startup = startup
+    on_shutdown = shutdown
     cron_jobs = [
         cron(call_tick, second={0, 20, 40}),
         cron(contest_tick, minute=set(range(0, 60, 5)), run_at_startup=True),

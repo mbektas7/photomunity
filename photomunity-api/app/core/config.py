@@ -7,7 +7,7 @@ _DEV_JWT_SECRET = "change-me-in-production"
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", protected_namespaces=("model_",))
 
     app_name: str = "Photomunity API"
     environment: str = "development"  # development | test | production
@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 15
     refresh_token_days: int = 30
+    # Yönetim panelinden girilen entegrasyon anahtarlarını (app_settings tablosu) şifreleyen anahtar.
+    # Boşsa JWT_SECRET'tan türetilir; bu durumda JWT_SECRET değişirse kayıtlı değerler okunamaz hâle gelir
+    # (uygulama .env değerine döner, panel "Okunamıyor — yeniden girin" gösterir). Ayrı bir değer önerilir.
+    settings_encryption_key: str = ""
 
     # OAuth: geçerli "aud" değerleri (web + iOS + Android client id'leri)
     google_client_ids: list[str] = []
@@ -90,6 +94,10 @@ class Settings(BaseSettings):
     # Moderasyon
     moderation_provider: str = "none"  # none | rekognition
     moderation_min_confidence: float = 80.0
+    # Rekognition için ayrı AWS anahtarı (boşsa boto3'ün varsayılan zinciri: AWS_* ortam değişkenleri, IAM rolü)
+    rekognition_access_key_id: str = ""
+    rekognition_secret_access_key: str = ""
+    rekognition_region: str = ""
     report_auto_hide_threshold: int = 5  # bu kadar farklı kişi şikayet ederse fotoğraf incelemeye kadar gizlenir
 
     # Yarışmalar / halk oylaması

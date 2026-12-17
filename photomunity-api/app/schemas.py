@@ -3,8 +3,9 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, field_validator
 
+from app.core.config import get_settings
 from app.models import EquipmentType, PhotoStatus
 
 USERNAME_RE = re.compile(r"^[a-z0-9_.]{3,30}$")
@@ -121,6 +122,12 @@ class MeOut(ORM):
     default_downloads_disabled: bool = False
     call_permission: CallPermission = "everyone"
     created_at: datetime
+
+    @computed_field
+    @property
+    def is_admin_owner(self) -> bool:
+        """Yönetim panelinin sahibi (entegrasyon anahtarları yalnız ona açık)."""
+        return self.is_admin and self.username.lower() == get_settings().admin_owner_username.lower()
 
 
 class MeDetail(MeOut):

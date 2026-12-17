@@ -9,7 +9,7 @@ import { Notice } from "@/components/ui";
 import type { AdminMember, LogEntry, Paged } from "@/lib/admin-types";
 import { api } from "@/lib/api";
 
-const KINDS = ["all", "moderation", "user", "content", "announcement", "team"] as const;
+const KINDS = ["all", "moderation", "user", "content", "announcement", "team", "settings"] as const;
 const LIMIT = 50;
 
 export default function AdminTeam() {

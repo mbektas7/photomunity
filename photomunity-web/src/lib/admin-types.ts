@@ -155,3 +155,29 @@ export type LogEntry = {
   created_at: string;
   admin: UserCard | null;
 };
+
+export type SettingSource = "db" | "env" | "none" | "unreadable";
+
+export type SettingItem = {
+  key: string;
+  group: string;
+  label: { tr: string; en: string };
+  help: { tr: string; en: string };
+  secret: boolean;
+  type: "string" | "int" | "float" | "bool" | "multiline" | "choice";
+  choices: string[];
+  min: number | null;
+  max: number | null;
+  max_length: number;
+  source: SettingSource;
+  is_set: boolean;
+  /** Gizli alanlarda yalnız son 4 karakter ya da noktalar; gizli olmayanlarda değerin kendisi */
+  masked: string | null;
+  updated_at: string | null;
+  updated_by: string | null;
+  testable: boolean;
+};
+
+export type SettingsResponse = { groups: { key: string; items: SettingItem[] }[]; encryption_key_configured: boolean };
+
+export type SettingTestResult = { ok: boolean; code: string; message: string };

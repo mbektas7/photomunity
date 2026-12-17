@@ -103,6 +103,19 @@ MESSAGES: dict[str, dict[str, str]] = {
     "caller_busy": {"tr": "Zaten devam eden bir araman var.", "en": "You're already in a call."},
     "call_not_ringing": {"tr": "Bu arama artık çalmıyor.", "en": "This call is no longer ringing."},
     "gear_required": {"tr": "Bir kamera ya da lens seç.", "en": "Pick a camera or a lens."},
+    # Yönetim paneli: entegrasyon ayarları
+    "setting_empty": {"tr": "Bir değer girin.", "en": "Enter a value."},
+    "setting_too_long": {"tr": "Değer çok uzun.", "en": "The value is too long."},
+    "setting_invalid_type": {"tr": "Değer bu alanın türüne uymuyor.", "en": "The value doesn't match this field's type."},
+    "setting_out_of_range": {"tr": "Değer izin verilen aralığın dışında.", "en": "The value is out of the allowed range."},
+    "setting_invalid_choice": {"tr": "Geçersiz seçim.", "en": "Invalid choice."},
+    "setting_invalid_format": {"tr": "Değerin biçimi geçersiz; yardım metnindeki örneğe bakın.",
+                               "en": "The value's format is invalid; see the example in the help text."},
+    "setting_invalid_json": {"tr": "Geçerli bir JSON değil.", "en": "Not valid JSON."},
+    "setting_invalid_service_account": {"tr": "Firebase servis hesabı JSON'u değil (type, project_id, client_email, private_key, token_uri gerekli).",
+                                        "en": "Not a Firebase service account JSON (type, project_id, client_email, private_key, token_uri required)."},
+    "setting_invalid_pem": {"tr": "Geçerli bir .p8 anahtarı değil (-----BEGIN PRIVATE KEY----- ile başlamalı).",
+                            "en": "Not a valid .p8 key (must start with -----BEGIN PRIVATE KEY-----)."},
 }
 
 

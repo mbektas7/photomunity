@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import {
-  Bell, CreditCard, Flag, Globe, Home, Image as ImageIcon, LogOut, Search, Shield, Sparkles, Trophy, Users,
+  Bell, CreditCard, Flag, Globe, Home, Image as ImageIcon, KeyRound, LogOut, Search, Shield, Sparkles, Trophy, Users,
 } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
@@ -15,7 +15,9 @@ import type { AdminPhoto, AdminStats, AdminUserRow, CommunityMini } from "@/lib/
 import { ApiError, api } from "@/lib/api";
 import { useMe } from "@/lib/hooks";
 
-export const NAV = [
+type NavItem = { href: string; key: string; icon: React.ComponentType<{ className?: string }>; ownerOnly?: boolean };
+
+export const NAV: readonly NavItem[] = [
   { href: "/admin", key: "nav_overview", icon: Home },
   { href: "/admin/reports", key: "nav_reports", icon: Flag },
   { href: "/admin/users", key: "nav_users", icon: Users },
@@ -26,7 +28,9 @@ export const NAV = [
   { href: "/admin/subscriptions", key: "nav_subscriptions", icon: CreditCard },
   { href: "/admin/announcements", key: "nav_announcements", icon: Bell },
   { href: "/admin/team", key: "nav_team", icon: Shield },
-] as const;
+  // API anahtarları: yalnız panel sahibi (API de ayrıca denetler)
+  { href: "/admin/integrations", key: "nav_integrations", icon: KeyRound, ownerOnly: true },
+];
 
 export function useAdminStats(days = 30) {
   return useQuery({ queryKey: ["admin", "stats", days], queryFn: () => api<AdminStats>(`admin/stats?days=${days}`) });
@@ -89,7 +93,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
         <nav className="flex gap-1 overflow-x-auto px-3 pb-3 lg:flex-col lg:gap-0.5 lg:overflow-visible lg:px-0 lg:pb-0" aria-label={t("title")}>
-          {NAV.map(({ href, key, icon: Icon }) => (
+          {NAV.filter((n) => !n.ownerOnly || me.is_admin_owner).map(({ href, key, icon: Icon }) => (
             <Link
               key={href}
               href={href}
@@ -100,7 +104,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               )}
             >
               <Icon className="h-[19px] w-[19px]" aria-hidden />
-              {t(key)}
+              {t(key as "nav_overview")}
               {key === "nav_reports" && open > 0 && (
                 <span className="ml-auto rounded-full bg-[#d92d20] px-2 py-0.5 text-xs font-bold text-white">{open}</span>
               )}

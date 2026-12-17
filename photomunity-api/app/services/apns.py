@@ -70,6 +70,12 @@ _client: ApnsClient | None = None
 _client_key: tuple | None = None
 
 
+def reset() -> None:
+    """APNs ayarları panelden değişince: istemci ve sağlayıcı token'ı önbelleği temizlenir."""
+    global _client, _client_key
+    _client, _client_key = None, None
+
+
 def get_apns() -> ApnsClient | None:
     """APNs yapılandırılmamışsa None (gelen arama push'u log'a yazılır)."""
     global _client, _client_key

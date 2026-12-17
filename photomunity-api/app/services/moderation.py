@@ -1,7 +1,6 @@
 """Otomatik içerik denetimi. Varsayılan kapalıdır; MODERATION_PROVIDER=rekognition ile AWS Rekognition kullanılır."""
 import logging
 from dataclasses import dataclass, field
-from functools import lru_cache
 
 from app.core.config import get_settings
 
@@ -15,11 +14,29 @@ class ModerationResult:
     labels: list[str] = field(default_factory=list)
 
 
-@lru_cache
-def _rekognition():
-    import boto3
+_client = None
 
-    return boto3.client("rekognition")
+
+def _rekognition():
+    """Panelde/.env'de ayrı anahtar verildiyse onunla, yoksa boto3'ün varsayılan kimlik zinciriyle."""
+    global _client
+    if _client is None:
+        import boto3
+
+        s = get_settings()
+        kwargs = {}
+        if s.rekognition_access_key_id and s.rekognition_secret_access_key:
+            kwargs.update(aws_access_key_id=s.rekognition_access_key_id, aws_secret_access_key=s.rekognition_secret_access_key)
+        if s.rekognition_region:
+            kwargs["region_name"] = s.rekognition_region
+        _client = boto3.client("rekognition", **kwargs)
+    return _client
+
+
+def reset() -> None:
+    """Moderasyon ayarları panelden değişince istemci yeniden kurulur."""
+    global _client
+    _client = None
 
 
 def moderate(image_bytes: bytes) -> ModerationResult:

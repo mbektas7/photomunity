@@ -105,6 +105,12 @@ _client: FcmClient | None = None
 _loaded = False
 
 
+def reset() -> None:
+    """Servis hesabı panelden değişince: istemci (ve önbellekteki OAuth token'ı) bir sonraki çağrıda yeniden kurulur."""
+    global _client, _loaded
+    _client, _loaded = None, False
+
+
 def get_fcm() -> FcmClient | None:
     global _client, _loaded
     if not _loaded:

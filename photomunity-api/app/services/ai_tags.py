@@ -87,6 +87,12 @@ def get_client() -> anthropic.AsyncAnthropic | None:
     return _client
 
 
+def reset_client() -> None:
+    """Anahtar panelden değişince: istemci yeni anahtarla yeniden oluşturulur."""
+    global _client, _warned
+    _client, _warned = None, False
+
+
 def clean_tags(raw: list[_Tag]) -> list[dict]:
     out: list[dict] = []
     seen: set[str] = set()

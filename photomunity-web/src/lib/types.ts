@@ -13,6 +13,8 @@ export type UserCard = {
 
 export type Me = UserCard & {
   is_admin?: boolean;
+  /** Yönetim panelinin sahibi: entegrasyon anahtarları yalnız ona görünür */
+  is_admin_owner?: boolean;
   email: string;
   email_verified: boolean;
   bio: string | null;

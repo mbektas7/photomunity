@@ -686,6 +686,18 @@ class AdminAction(Base):
     admin: Mapped["User | None"] = relationship(lazy="raise")
 
 
+class AppSetting(Base):
+    """Yönetim panelinden girilen entegrasyon ayarı (API anahtarları vb.). Değer Fernet ile şifreli saklanır;
+    satır varsa .env değerinin önüne geçer, silinince .env değeri geri gelir (app.services.app_settings)."""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)  # Settings alan adı (ör. anthropic_api_key)
+    value_encrypted: Mapped[str] = mapped_column(Text)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, server_default=func.now())
+
+
 class Announcement(Base):
     """Yönetimin duyurusu: push, uygulama içi bildirim ve/veya ana sayfa bandı. Metinler TR ve EN."""
 

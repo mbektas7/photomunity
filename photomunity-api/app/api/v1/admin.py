@@ -822,7 +822,7 @@ async def remove_admin(user_id: uuid.UUID, admin: User = Depends(require_admin),
 
 
 @router.get("/log", response_model=Paged)
-async def action_log(kind: Literal["moderation", "user", "content", "announcement", "team"] | None = None,
+async def action_log(kind: Literal["moderation", "user", "content", "announcement", "team", "settings"] | None = None,
                      offset: int = Query(0, ge=0), limit: int = Query(50, le=200),
                      _: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     q = select(AdminAction)
