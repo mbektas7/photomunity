@@ -391,6 +391,7 @@ class PhotoDetail extends PhotoCard {
   PhotoDetail.fromJson(Map<String, dynamic> j)
     : description = _opt(j['description']),
       tags = ((j['tags'] as List?) ?? const []).cast<String>(),
+      aiTags = ((j['ai_tags'] as List?) ?? const []).cast<String>(),
       width = _opt(j['width']),
       height = _opt(j['height']),
       location = j['location'] == null
@@ -433,6 +434,9 @@ class PhotoDetail extends PhotoCard {
 
   final String? description;
   final List<String> tags;
+
+  /// Görselden otomatik çıkarılan etiketler (istek diline göre, sahibinin kaldırdıkları hariç).
+  final List<String> aiTags;
   final int? width;
   final int? height;
   final GeoPoint? location;

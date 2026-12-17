@@ -12,9 +12,12 @@ import '../state/providers.dart';
 import '../widgets/ad_widgets.dart';
 import '../widgets/common.dart';
 import '../widgets/community_widgets.dart';
+import '../widgets/justified_wall.dart';
+import 'feed_screen.dart' show loadMoreOnScroll;
 
 /// Ana sayfadaki büyüteçten açılır: üst çubuk arama kutusuna dönüşür.
-/// Kişiler ve topluluklar aranır; ileride başka türler eklenebilir.
+/// Fotoğraflar (akıllı arama: başlık, etiket, otomatik etiket, yer, ekipman), kişiler ve topluluklar aranır.
+/// `/search?q=sis` sorguyla açılır (fotoğraf etiketine dokununca).
 class UserSearchScreen extends ConsumerStatefulWidget {
   const UserSearchScreen({super.key, this.initialQuery = '', this.communities = false});
   final String initialQuery;
@@ -30,7 +33,7 @@ class _UserSearchScreenState extends ConsumerState<UserSearchScreen> {
   late final _ctrl = TextEditingController(text: widget.initialQuery);
   Timer? _debounce;
   late String _q = widget.initialQuery.trim();
-  late int _kind = widget.communities ? 1 : 0; // 0 kişiler, 1 topluluklar
+  late int _kind = widget.communities ? 2 : 0; // 0 fotoğraflar, 1 kişiler, 2 topluluklar
 
   @override
   void dispose() {
@@ -106,11 +109,12 @@ class _UserSearchScreenState extends ConsumerState<UserSearchScreen> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(Space.s5, 2, Space.s5, Space.s3),
             child: Row(
               children: [
-                for (final (i, label) in [t('search.people'), t('search.communities')].indexed) ...[
+                for (final (i, label) in [t('search.photos'), t('search.people'), t('search.communities')].indexed) ...[
                   _Chip(label: label, selected: _kind == i, onTap: () => setState(() => _kind = i)),
                   const SizedBox(width: 8),
                 ],
@@ -118,11 +122,73 @@ class _UserSearchScreenState extends ConsumerState<UserSearchScreen> {
             ),
           ),
           Expanded(
-            child: _q.isEmpty
-                ? _Hint(text: t(_kind == 0 ? 'search.prompt' : 'search.prompt_communities'))
-                : _kind == 0
-                ? _people(context)
-                : _communities(context),
+            child: switch (_kind) {
+              0 => _photos(context),
+              1 => _q.isEmpty ? _Hint(text: t('search.prompt')) : _people(context),
+              _ => _q.isEmpty ? _Hint(text: t('search.prompt_communities')) : _communities(context),
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _runExample(String q) {
+    _debounce?.cancel();
+    _ctrl.text = q;
+    _ctrl.selection = TextSelection.collapsed(offset: q.length);
+    FocusScope.of(context).unfocus();
+    setState(() => _q = q);
+  }
+
+  /// Akıllı fotoğraf araması: boşken örnek sorgular, en az 2 harfle sonuçlar (kırpılmadan, sonsuz kaydırma).
+  Widget _photos(BuildContext context) {
+    final t = L10n.of(context);
+    final p = context.palette;
+    if (_q.length < 2) {
+      return ListView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: const EdgeInsets.fromLTRB(Space.s5, Space.s3, Space.s5, 32),
+        children: [
+          Text(t(_q.isEmpty ? 'search.prompt_photos' : 'search.too_short'), style: font(15, color: p.inkMuted)),
+          const SizedBox(height: Space.s4),
+          Text(t('search.try'), style: font(12.5, weight: 700, color: p.inkSubtle)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final ex in t('search.examples').split('|'))
+                _Chip(label: ex, selected: false, onTap: () => _runExample(ex)),
+            ],
+          ),
+        ],
+      );
+    }
+    final key = Uri(path: 'search/photos', queryParameters: {'q': _q}).toString();
+    final pages = ref.watch(cursorPhotosProvider(key));
+    final ctrl = ref.read(cursorPhotosProvider(key).notifier);
+    if (pages.initialLoading) return const Center(child: CircularProgressIndicator());
+    if (pages.items.isEmpty && pages.error != null) return ErrorView(error: pages.error!, onRetry: ctrl.refresh);
+    if (pages.items.isEmpty) return _Hint(text: t('search.empty_photos'));
+    return NotificationListener<ScrollNotification>(
+      onNotification: (n) => loadMoreOnScroll(n, ctrl.loadMore),
+      child: CustomScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            sliver: SliverJustifiedWall(photos: pages.items),
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
+              child: pages.loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : pages.error != null
+                  ? Center(child: TextButton(onPressed: ctrl.loadMore, child: Text(t('common.retry'))))
+                  : const SizedBox.shrink(),
+            ),
           ),
         ],
       ),

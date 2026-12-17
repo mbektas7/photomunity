@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -444,6 +445,10 @@ class _PhotoScreenState extends ConsumerState<PhotoScreen> {
                       ],
                     ),
                   ),
+                if (photo.aiTags.isNotEmpty) ...[
+                  const SizedBox(height: Space.s3),
+                  AiTagsCard(key: ValueKey('ai-${photo.id}'), photo: photo, isOwner: isOwner),
+                ],
                 if (photo.critiqueRequested || photo.critiqueCount > 0) ...[
                   const SizedBox(height: Space.s4),
                   _CritiqueRow(photo: photo),
@@ -749,6 +754,136 @@ class _LicenseRow extends StatelessWidget {
               child: Text(t('license.request')),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Otomatik etiketler: dokununca o etiketle akıllı arama; sahibi yanlış olanı × ya da uzun basışla kaldırır.
+class AiTagsCard extends ConsumerStatefulWidget {
+  const AiTagsCard({super.key, required this.photo, required this.isOwner});
+  final PhotoDetail photo;
+  final bool isOwner;
+
+  @override
+  ConsumerState<AiTagsCard> createState() => _AiTagsCardState();
+}
+
+class _AiTagsCardState extends ConsumerState<AiTagsCard> {
+  late List<String> _tags = [...widget.photo.aiTags];
+
+  @override
+  void didUpdateWidget(AiTagsCard old) {
+    super.didUpdateWidget(old);
+    // Yenilemeyle sunucudan farklı liste geldiyse onu esas al
+    if (!listEquals(old.photo.aiTags, widget.photo.aiTags)) _tags = [...widget.photo.aiTags];
+  }
+
+  Future<void> _remove(String tag) async {
+    final t = L10n.of(context);
+    final index = _tags.indexOf(tag);
+    if (index < 0) return;
+    setState(() => _tags.removeAt(index));
+    try {
+      await ref.read(apiProvider).delete<dynamic>(
+        Uri(path: '/photos/${widget.photo.id}/ai-tags', queryParameters: {'tag': tag}).toString(),
+      );
+      if (mounted) toast(context, t('photo.ai_tag_removed', {'tag': tag}));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _tags.insert(index.clamp(0, _tags.length), tag));
+      toast(context, errorText(context, e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_tags.isEmpty) return const SizedBox.shrink();
+    final t = L10n.of(context);
+    final p = context.palette;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(22)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(LucideIcons.sparkles, size: 15, color: p.accentText),
+              const SizedBox(width: 6),
+              Text(t('photo.ai_tags'), style: font(12.5, weight: 700, color: p.ink)),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  t(widget.isOwner ? 'photo.ai_tags_hint_owner' : 'photo.ai_tags_hint'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: font(12, color: p.inkSubtle),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final tag in _tags)
+                _AiTagChip(
+                  tag: tag,
+                  onTap: () => context.push(Uri(path: '/search', queryParameters: {'q': tag}).toString()),
+                  onRemove: widget.isOwner ? () => _remove(tag) : null,
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AiTagChip extends StatelessWidget {
+  const _AiTagChip({required this.tag, required this.onTap, this.onRemove});
+  final String tag;
+  final VoidCallback onTap;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = L10n.of(context);
+    final p = context.palette;
+    return Material(
+      color: p.surface2,
+      shape: const StadiumBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onRemove,
+        child: SizedBox(
+          height: 30,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: EdgeInsets.only(left: 12, right: onRemove == null ? 12 : 2),
+                child: Text(tag, style: font(13, weight: 600, color: p.inkMuted)),
+              ),
+              if (onRemove != null)
+                Semantics(
+                  button: true,
+                  label: t('photo.ai_tag_remove', {'tag': tag}),
+                  child: InkResponse(
+                    onTap: onRemove,
+                    radius: 14,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(2, 6, 9, 6),
+                      child: Icon(LucideIcons.x, size: 14, color: p.inkSubtle),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

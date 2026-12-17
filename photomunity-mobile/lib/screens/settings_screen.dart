@@ -858,7 +858,7 @@ class _PrivacySectionState extends ConsumerState<_PrivacySection> {
 }
 
 /// Bilgilendirme e-postaları (hesap güvenliği e-postaları kapatılamaz).
-const _emailTypes = ['contest_updated'];
+const _emailTypes = ['weekly_digest', 'contest_updated'];
 
 /// Bildirim sesi: sistem varsayılanı ya da uygulamanın iki deklanşör sesi (sunucu push'ta bu sesi seçer).
 const _sounds = ['default', 'shutter', 'film'];

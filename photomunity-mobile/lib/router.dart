@@ -309,6 +309,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           reverseTransitionDuration: const Duration(milliseconds: 150),
           transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child),
           child: UserSearchScreen(
+            // Etiketten etikete geçerken (aynı rota, farklı ?q=) ekran sıfırdan kurulur
+            key: ValueKey(s.uri.toString()),
             initialQuery: s.uri.queryParameters['q'] ?? '',
             communities: s.uri.queryParameters['k'] == 'c',
           ),
