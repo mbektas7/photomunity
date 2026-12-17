@@ -16,8 +16,8 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import get_current_user
 from app.api.v1.messaging import (
-    _blocked, _message_outs, apply_edit, build_message, preview_text, reactions_of, set_reaction, soft_delete,
-    validate_content,
+    _blocked, _message_outs, apply_edit, build_message, clear_pin, pinned_outs, preview_text, reactions_of, set_reaction,
+    soft_delete, validate_content,
 )
 from app.core.database import get_db
 from app.core.errors import AppError
@@ -28,7 +28,7 @@ from app.models import (
 from app.schemas import (
     GroupCreatedOut, GroupIn, GroupInvitesIn, GroupInvitesOut, GroupMeIn, GroupMemberOut, GroupMemberRoleIn, GroupOut,
     GroupPhotoIn, GroupUpdate, ImageVariant, InviteSkip, MessageEditIn, MessageIn, MessageOut, MessagePage, MessagesDeleteIn,
-    MessagesDeletedOut, ReactionIn, ReactionOut, UserCard,
+    MessagesDeletedOut, PinIn, PinnedOut, ReactionIn, ReactionOut, UserCard,
 )
 from app.services import storage
 from app.services.moderation import moderate
@@ -102,7 +102,12 @@ async def group_unread_counts(db: AsyncSession, user_id: uuid.UUID) -> tuple[int
     return total, invites
 
 
-async def _group_out(db: AsyncSession, g: ChatGroup, m: ChatGroupMember, viewer: User, cls=GroupOut, **extra):
+_LOAD = object()
+
+
+async def _group_out(db: AsyncSession, g: ChatGroup, m: ChatGroupMember, viewer: User, cls=GroupOut, pinned=_LOAD, **extra):
+    if pinned is _LOAD:
+        pinned = (await pinned_outs(db, [g], viewer, {g.id: m.joined_at if m.status == "active" else None})).get(g.id)
     counts = dict((await db.execute(select(ChatGroupMember.status, func.count()).where(
         ChatGroupMember.group_id == g.id).group_by(ChatGroupMember.status))).all())
     preview = list(await db.scalars(
@@ -123,16 +128,19 @@ async def _group_out(db: AsyncSession, g: ChatGroup, m: ChatGroupMember, viewer:
                muted=m.muted, invited_by=UserCard.model_validate(inviter) if inviter else None,
                member_count=counts.get("active", 0), invited_count=counts.get("invited", 0),
                members_preview=[UserCard.model_validate(u) for u in preview], last_message=last_out,
-               unread=await _unread(db, m), **extra)
+               unread=await _unread(db, m), pinned=pinned, **extra)
 
 
 def _system(db: AsyncSession, g: ChatGroup, sender_id: uuid.UUID, code: str, *, actor_id: uuid.UUID | None = None,
-            target_id: uuid.UUID | None = None, name: str | None = None, at: datetime | None = None) -> Message:
+            target_id: uuid.UUID | None = None, name: str | None = None, at: datetime | None = None,
+            message_id: uuid.UUID | None = None) -> Message:
     """Sistem mesajı ("X gruba katıldı"). Commit çağırana aittir."""
     at = at or utcnow()
-    msg = Message(id=uuid.uuid4(), group_id=g.id, sender_id=sender_id, created_at=at, system={
-        "code": code, "actor_id": str(actor_id) if actor_id else None, "target_id": str(target_id) if target_id else None,
-        "name": name})
+    system = {"code": code, "actor_id": str(actor_id) if actor_id else None,
+              "target_id": str(target_id) if target_id else None, "name": name}
+    if message_id:
+        system["message_id"] = str(message_id)
+    msg = Message(id=uuid.uuid4(), group_id=g.id, sender_id=sender_id, created_at=at, system=system)
     db.add(msg)
     g.last_message_at = at
     return msg
@@ -298,7 +306,8 @@ async def list_groups(limit: int = Query(50, ge=1, le=100), user: User = Depends
     rows = (await db.execute(select(ChatGroup, ChatGroupMember).join(ChatGroupMember, ChatGroupMember.group_id == ChatGroup.id)
                              .where(ChatGroupMember.user_id == user.id, ChatGroupMember.status == "active")
                              .order_by(ChatGroup.last_message_at.desc()).limit(limit))).all()
-    return [await _group_out(db, g, m, user) for g, m in rows]
+    pins = await pinned_outs(db, [g for g, _ in rows], user, {g.id: m.joined_at for g, m in rows})
+    return [await _group_out(db, g, m, user, pinned=pins.get(g.id)) for g, m in rows]
 
 
 @router.get("/groups/invites", response_model=list[GroupOut])
@@ -306,7 +315,7 @@ async def list_invites(user: User = Depends(get_current_user), db: AsyncSession 
     rows = (await db.execute(select(ChatGroup, ChatGroupMember).join(ChatGroupMember, ChatGroupMember.group_id == ChatGroup.id)
                              .where(ChatGroupMember.user_id == user.id, ChatGroupMember.status == "invited")
                              .order_by(ChatGroupMember.created_at.desc()))).all()
-    return [await _group_out(db, g, m, user) for g, m in rows]
+    return [await _group_out(db, g, m, user, pinned=None) for g, m in rows]  # davetli sabitlemeyi görmez
 
 
 @router.get("/groups/{gid}", response_model=GroupOut)
@@ -627,6 +636,8 @@ async def edit_message(gid: uuid.UUID, mid: uuid.UUID, body: MessageEditIn, back
     [out] = await _outs(db, [m.id], user)
     background.add_task(hub.publish, await _active_ids(db, g.id), {
         "type": "group_message_edited", "group_id": str(g.id), "message": out.model_dump(mode="json")})
+    if g.pinned_message_id == m.id:
+        await _publish_pin(db, background, g, user)
     return out
 
 
@@ -642,9 +653,63 @@ async def delete_messages(gid: uuid.UUID, body: MessagesDeleteIn, background: Ba
         raise AppError(404, "not_found")
     if any(m.sender_id != user.id or m.system for m in rows):
         raise AppError(403, "cannot_delete_message")
+    unpinned = clear_pin(g, ids)  # soft_delete commit eder
     keys = await soft_delete(db, rows)
     if keys:
         background.add_task(storage.delete_objects, keys)
     background.add_task(hub.publish, await _active_ids(db, g.id),
                         {"type": "group_messages_deleted", "group_id": str(g.id), "ids": [str(i) for i in ids]})
+    if unpinned:
+        await _publish_pin(db, background, g, user)
     return MessagesDeletedOut(ids=ids)
+
+
+# ---------------------------------------------------------------- sabitleme
+async def _publish_pin(db: AsyncSession, background: BackgroundTasks, g: ChatGroup, actor: User) -> PinnedOut | None:
+    """group_pinned olayı aktif üyelere; sabitlenen mesaj bir üyenin katılmasından önceyse o üyeye pinned null gider."""
+    members = (await db.execute(select(ChatGroupMember.user_id, ChatGroupMember.joined_at).where(
+        ChatGroupMember.group_id == g.id, ChatGroupMember.status == "active"))).all()
+    pinned = (await pinned_outs(db, [g], actor)).get(g.id)
+    sees, hidden = [], []
+    for uid, joined in members:
+        ok = pinned is not None and joined is not None and as_aware(joined) <= as_aware(pinned.message.created_at)
+        (sees if ok else hidden).append(uid)
+    for users, value in ((sees, pinned), (hidden, None)):
+        if users:
+            background.add_task(hub.publish, users, {"type": "group_pinned", "group_id": str(g.id),
+                                                     "pinned": value.model_dump(mode="json") if value else None})
+    return pinned
+
+
+@router.put("/groups/{gid}/pin", response_model=GroupOut, dependencies=[rate_limit("message_pin", 60, 60, by="user")])
+async def pin_message(gid: uuid.UUID, body: PinIn, background: BackgroundTasks, user: User = Depends(get_current_user),
+                      db: AsyncSession = Depends(get_db)):
+    """Mesajı sabitler (grup başına bir tane; öncekinin yerini alır). Yalnız yöneticiler."""
+    g, m = await _load(db, gid, user, admin=True)
+    msg = await db.get(Message, body.message_id)
+    if (not msg or msg.group_id != g.id or msg.deleted_at is not None
+            or as_aware(msg.created_at) < as_aware(m.joined_at)):
+        raise AppError(404, "not_found")
+    if msg.system:
+        raise AppError(409, "cannot_pin_message")
+    if g.pinned_message_id != msg.id:
+        g.pinned_message_id, g.pinned_by_id, g.pinned_at = msg.id, user.id, utcnow()
+        sm = _system(db, g, user.id, "pinned", actor_id=user.id, message_id=msg.id)
+        await db.commit()
+        await _broadcast_messages(db, background, g.id, [sm.id], user)
+        await _publish_pin(db, background, g, user)
+    return await _group_out(db, g, m, user)
+
+
+@router.delete("/groups/{gid}/pin", response_model=GroupOut)
+async def unpin_message(gid: uuid.UUID, background: BackgroundTasks, user: User = Depends(get_current_user),
+                        db: AsyncSession = Depends(get_db)):
+    g, m = await _load(db, gid, user, admin=True)
+    if g.pinned_message_id is not None:
+        old = g.pinned_message_id
+        g.pinned_message_id = g.pinned_by_id = g.pinned_at = None
+        sm = _system(db, g, user.id, "unpinned", actor_id=user.id, message_id=old)
+        await db.commit()
+        await _broadcast_messages(db, background, g.id, [sm.id], user)
+        await _publish_pin(db, background, g, user)
+    return await _group_out(db, g, m, user, pinned=None)

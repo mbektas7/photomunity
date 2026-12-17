@@ -56,6 +56,7 @@ MESSAGES: dict[str, dict[str, str]] = {
     "gif_not_found": {"tr": "GIF bulunamadı.", "en": "GIF not found."},
     "message_profanity": {"tr": "Mesajında küfür ya da hakaret var; lütfen düzelterek tekrar gönder.",
                           "en": "Your message contains profanity or insults; please edit it and send again."},
+    "cannot_pin_message": {"tr": "Bu mesaj sabitlenemez.", "en": "This message can't be pinned."},
     "cannot_edit_message": {"tr": "Yalnızca kendi mesajlarını düzenleyebilirsin.", "en": "You can only edit your own messages."},
     "edit_window_passed": {"tr": "Mesajlar gönderildikten sonraki 15 dakika içinde düzenlenebilir.",
                            "en": "Messages can only be edited within 15 minutes of sending."},

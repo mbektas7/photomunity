@@ -20,7 +20,7 @@ from app.services import storage
 from app.services.moderation import moderate
 from app.services.notifications import deliver, notify
 from app.services.profile_images import ProfileImageError, process_profile_image
-from app.services.ratelimit import rate_limit
+from app.services.ratelimit import limiter, rate_limit
 
 router = APIRouter(tags=["users"])
 
@@ -201,17 +201,23 @@ async def remove_follower(username: str, viewer: User = Depends(get_current_user
 
 
 # ---------- Profil görselleri ----------
-@router.post("/me/images/upload-url", response_model=UploadUrlOut, status_code=201,
-             dependencies=[rate_limit("profile_image", 30, 3600, by="user")])
+@router.post("/me/images/upload-url", response_model=UploadUrlOut, status_code=201)
 async def profile_image_upload_url(body: ProfileImageUploadIn, user: User = Depends(get_current_user)):
+    """Sohbet görselleri (kind "message") ayrı ve daha geniş bir sınıra tabidir: saatte 300 yükleme, dosya başına
+    max_file_bytes (telefonların 12–48 MP JPEG/HEIC dosyaları); profil/grup görselleri saatte 30, max_profile_image_bytes."""
     s = get_settings()
+    chat = body.kind == "message"
+    if s.rate_limit_enabled and not await limiter.hit(
+            f"rl:{'message_image' if chat else 'profile_image'}:{user.id}", 300 if chat else 30, 3600):
+        raise AppError(429, "too_many_requests")
     ext = ALLOWED_CONTENT_TYPES.get(body.content_type.lower())
     if not ext:
         raise AppError(422, "unsupported_format")
-    if body.size_bytes > s.max_profile_image_bytes:
+    max_bytes = s.max_file_bytes if chat else s.max_profile_image_bytes
+    if body.size_bytes > max_bytes:
         raise AppError(422, "file_too_large")
     key = f"uploads/{user.id}/{uuid.uuid4()}{ext}"
-    signed = await run_in_threadpool(storage.presigned_upload, key, body.content_type.lower(), s.max_profile_image_bytes)
+    signed = await run_in_threadpool(storage.presigned_upload, key, body.content_type.lower(), max_bytes)
     # photo_id alanı burada yükleme anahtarının kimliğidir; istemci tamamlarken key'i geri gönderir
     return UploadUrlOut(photo_id=uuid.uuid4(), upload_url=signed["url"], fields=signed["fields"], expires_in=s.upload_url_ttl_seconds)
 

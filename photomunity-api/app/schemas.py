@@ -709,12 +709,13 @@ class SystemCallOut(BaseModel):
 
 class SystemEventOut(BaseModel):
     """Grup sistem mesajı: created | joined | left | removed | renamed | photo_changed | photo_removed | promoted | demoted.
-    Birebir sohbette: call (arama geçmişi; actor = arayan)."""
+    Birebir sohbette: call (arama geçmişi; actor = arayan). İkisinde de: pinned | unpinned (actor = yapan, message_id)."""
     code: str
     call: SystemCallOut | None = None
     actor: UserCard | None = None  # işlemi yapan (left/joined'de kişinin kendisi; otomatik devirde null)
     target: UserCard | None = None  # removed / promoted / demoted için etkilenen kişi
     name: str | None = None  # created / renamed için grup adı
+    message_id: uuid.UUID | None = None  # pinned / unpinned: sabitlenen (kaldırılan) mesaj
 
 
 class MessageOut(BaseModel):
@@ -772,6 +773,16 @@ class ReactionIn(BaseModel):
     emoji: str = Field(min_length=1, max_length=16)
 
 
+class PinnedOut(BaseModel):
+    message: MessageOut
+    pinned_by: UserCard
+    pinned_at: datetime
+
+
+class PinIn(BaseModel):
+    message_id: uuid.UUID
+
+
 class ConversationOut(BaseModel):
     id: uuid.UUID
     other: UserCard
@@ -781,6 +792,7 @@ class ConversationOut(BaseModel):
     unread: int
     last_message_at: datetime
     other_last_read_at: datetime | None  # "görüldü" bilgisi
+    pinned: PinnedOut | None = None  # sabitlenmiş mesaj
 
 
 class MessagePage(BaseModel):
@@ -836,6 +848,7 @@ class GroupOut(BaseModel):
     members_preview: list[UserCard]  # en fazla 5 aktif üye (kendin hariç, yalnız kalınca kendin)
     last_message: MessageOut | None = None  # davetliye gösterilmez
     unread: int = 0
+    pinned: PinnedOut | None = None  # sabitlenmiş mesaj (davetliye ve katılmadan önceki mesajsa gösterilmez)
 
 
 class GroupCreatedOut(GroupOut):

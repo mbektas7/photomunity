@@ -495,6 +495,11 @@ class Conversation(Base):
     requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     created_at: Mapped[datetime] = _created()
     last_message_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+    # Sabitlenmiş mesaj (tek; yenisi eskisinin yerini alır). Mesaj herkesten silinince sabitleme kalkar.
+    pinned_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="SET NULL", use_alter=True, name="fk_conversations_pinned_message"))
+    pinned_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL", name="fk_conversations_pinned_by"))
+    pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     def other(self, user_id: uuid.UUID) -> uuid.UUID:
         return self.user_high_id if self.user_low_id == user_id else self.user_low_id
@@ -520,7 +525,7 @@ class Message(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     conversation_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
     group_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("chat_groups.id", ondelete="CASCADE"))
-    # Grup sistem olayı ("X gruba katıldı"): {"code", "actor_id", "target_id", "name"}; body/görsel yoktur
+    # Sistem olayı ("X gruba katıldı", arama geçmişi, sabitleme): {"code", "actor_id", "target_id", "name", "message_id"?}
     system: Mapped[dict | None] = mapped_column(JSON)
     sender_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     body: Mapped[str | None] = mapped_column(Text)
@@ -572,6 +577,11 @@ class ChatGroup(Base):
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, server_default=func.now(), onupdate=_now)
     last_message_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, server_default=func.now(), index=True)
+    # Sabitlenmiş mesaj (yalnız yöneticiler; tek). Mesaj herkesten silinince sabitleme kalkar.
+    pinned_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="SET NULL", use_alter=True, name="fk_chat_groups_pinned_message"))
+    pinned_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL", name="fk_chat_groups_pinned_by"))
+    pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ChatGroupMember(Base):

@@ -10,6 +10,16 @@ AVATAR_PX = 400
 COVER_SIZE = (1800, 600)
 
 
+def to_rgb(img: Image.Image) -> Image.Image:
+    """Saydam (RGBA/LA/saydam paletli) görseli beyaz zemine oturtur; düz convert("RGB") saydam alanları siyaha boyar."""
+    if img.mode in ("RGBA", "LA", "PA") or (img.mode == "P" and "transparency" in img.info):
+        rgba = img.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+        bg.paste(rgba, mask=rgba.getchannel("A"))
+        return bg
+    return img.convert("RGB")
+
+
 class ProfileImageError(Exception):
     def __init__(self, code: str):
         self.code = code
@@ -23,7 +33,7 @@ def process_profile_image(data: bytes, kind: str, s: Settings) -> bytes:
         raise ProfileImageError("corrupt_image")
     if (img.format or "").upper() not in ALLOWED_FORMATS:
         raise ProfileImageError("unsupported_format")
-    img = ImageOps.exif_transpose(img).convert("RGB")
+    img = to_rgb(ImageOps.exif_transpose(img))
     w, h = img.size
     if kind in ("avatar", "logo"):
         if min(w, h) < s.min_avatar_px:
@@ -51,7 +61,7 @@ def process_news_image(data: bytes, long_edge: int = NEWS_LONG_EDGE, min_edge: i
         raise ProfileImageError("corrupt_image")
     if (img.format or "").upper() not in ALLOWED_FORMATS:
         raise ProfileImageError("unsupported_format")
-    img = ImageOps.exif_transpose(img).convert("RGB")
+    img = to_rgb(ImageOps.exif_transpose(img))
     if max(img.size) < min_edge:
         raise ProfileImageError("image_too_small")
     img.thumbnail((long_edge, long_edge), Image.Resampling.LANCZOS)

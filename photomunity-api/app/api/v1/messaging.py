@@ -18,13 +18,13 @@ from app.core.security import as_aware, decode_token, utcnow
 from app.models import Block, Conversation, ConversationRead, Message, MessageReaction, Photo, PhotoStatus, Report, User
 from app.schemas import (
     ConversationOut, GifOut, ImageVariant, LocationIn, MessageIn, MessageOut, MessagePage, MessageEditIn, MessageQuote, MessagesDeleteIn,
-    MessagesDeletedOut, ReactionIn,
+    MessagesDeletedOut, PinIn, PinnedOut, ReactionIn,
     ReactionOut, StartConversationIn, SystemEventOut, UserCard,
 )
 from app.services import giphy, storage
 from app.services.profanity import contains_profanity
 from app.services.moderation import moderate
-from app.services.profile_images import ProfileImageError, process_news_image
+from app.services.profile_images import NEWS_LONG_EDGE, ProfileImageError, process_news_image
 from app.services.notifications import deliver as notify_deliver, notify, push_direct
 from app.services.ratelimit import rate_limit
 from app.services.realtime import hub
@@ -103,7 +103,8 @@ async def _message_outs(db: AsyncSession, messages: list[Message], viewer: User)
             id=m.id, conversation_id=m.conversation_id, group_id=m.group_id, kind=_kind(m), sender_id=m.sender_id,
             sender=users.get(m.sender_id) if m.group_id else None,
             system=SystemEventOut(code=m.system["code"], actor=card(m.system.get("actor_id")), target=card(m.system.get("target_id")),
-                                  name=m.system.get("name"), call=m.system.get("call")) if m.system else None,
+                                  name=m.system.get("name"), call=m.system.get("call"),
+                                  message_id=m.system.get("message_id")) if m.system else None,
             body=m.body, created_at=m.created_at, edited_at=m.edited_at,
             photo=cards.get(m.photo_id) if m.photo_id else None,
             location=LocationIn(latitude=m.latitude, longitude=m.longitude, name=m.location_name) if m.latitude is not None else None,
@@ -121,16 +122,62 @@ async def _last_read(db: AsyncSession, cid: uuid.UUID, user_id: uuid.UUID) -> da
         ConversationRead.conversation_id == cid, ConversationRead.user_id == user_id))
 
 
+PIN_CODES = ("pinned", "unpinned")
+
+
 async def _unread(db: AsyncSession, c: Conversation, user_id: uuid.UUID) -> int:
     last = await _last_read(db, c.id, user_id)
-    q = select(func.count()).select_from(Message).where(Message.conversation_id == c.id, Message.sender_id != user_id,
-                                                        Message.deleted_at.is_(None))
+    # Sabitleme sistem mesajları okunmamış sayılmaz (arama geçmişi sayılır)
+    q = select(func.count()).select_from(Message).where(
+        Message.conversation_id == c.id, Message.sender_id != user_id, Message.deleted_at.is_(None),
+        or_(Message.system.is_(None), Message.system["code"].as_string().not_in(PIN_CODES)))
     if last:
         q = q.where(Message.created_at > last)
     return await db.scalar(q) or 0
 
 
-async def _conversation_out(db: AsyncSession, c: Conversation, user: User) -> ConversationOut:
+async def pinned_outs(db: AsyncSession, owners: list, viewer: User,
+                      visible_from: dict[uuid.UUID, datetime | None] | None = None) -> dict[uuid.UUID, PinnedOut]:
+    """Sohbet/grup satırlarının sabitlenmiş mesajları, toplu sorgularla: {satır id: PinnedOut}. Silinmiş mesaj,
+    hesabı silinmiş sabitleyen ya da visible_from'a göre izleyicinin göremediği (katılmadan önceki) mesaj dönmez;
+    visible_from'da değeri None olan satırın sabitlemesi gösterilmez (davetli)."""
+    owners = [o for o in owners if o.pinned_message_id and o.pinned_by_id]
+    if not owners:
+        return {}
+    msgs = {m.id: m for m in await db.scalars(
+        select(Message).where(Message.id.in_({o.pinned_message_id for o in owners}), Message.deleted_at.is_(None),
+                              Message.system.is_(None)).options(selectinload(Message.photo)))}
+    if not msgs:
+        return {}
+    users = {u.id: u for u in await db.scalars(select(User).where(User.id.in_({o.pinned_by_id for o in owners})))}
+    outs = {o.id: o for o in await _message_outs(db, list(msgs.values()), viewer)}
+    result = {}
+    for o in owners:
+        m, by = msgs.get(o.pinned_message_id), users.get(o.pinned_by_id)
+        if not m or not by:
+            continue
+        if visible_from is not None and o.id in visible_from:
+            since = visible_from[o.id]
+            if since is None or as_aware(m.created_at) < as_aware(since):
+                continue
+        result[o.id] = PinnedOut(message=outs[m.id], pinned_by=UserCard.model_validate(by), pinned_at=o.pinned_at)
+    return result
+
+
+def clear_pin(owner, message_ids) -> bool:
+    """Herkesten silinen mesaj sabitliyse sabitlemeyi kaldırır (commit çağırana aittir). Kaldırdıysa True."""
+    if owner.pinned_message_id is not None and owner.pinned_message_id in set(message_ids):
+        owner.pinned_message_id = owner.pinned_by_id = owner.pinned_at = None
+        return True
+    return False
+
+
+_LOAD = object()
+
+
+async def _conversation_out(db: AsyncSession, c: Conversation, user: User, pinned=_LOAD) -> ConversationOut:
+    if pinned is _LOAD:
+        pinned = (await pinned_outs(db, [c], user)).get(c.id)
     other = await db.get(User, c.other(user.id))
     last = await db.scalar(select(Message).where(Message.conversation_id == c.id, Message.deleted_at.is_(None))
                            .order_by(Message.created_at.desc())
@@ -140,7 +187,7 @@ async def _conversation_out(db: AsyncSession, c: Conversation, user: User) -> Co
         id=c.id, other=UserCard.model_validate(other), status=c.status,
         is_request_to_me=c.status == "request" and c.requested_by != user.id,
         last_message=last_out, unread=await _unread(db, c, user.id), last_message_at=c.last_message_at,
-        other_last_read_at=await _last_read(db, c.id, other.id),
+        other_last_read_at=await _last_read(db, c.id, other.id), pinned=pinned,
     )
 
 
@@ -162,8 +209,9 @@ async def list_conversations(folder: str = Query("inbox", pattern="^(inbox|reque
         q = q.where(Conversation.status == "request", Conversation.requested_by != user.id)
     else:
         q = q.where(or_(Conversation.status == "accepted", Conversation.requested_by == user.id))
-    rows = await db.scalars(q.order_by(Conversation.last_message_at.desc()).limit(limit))
-    return [await _conversation_out(db, c, user) for c in rows]
+    rows = list(await db.scalars(q.order_by(Conversation.last_message_at.desc()).limit(limit)))
+    pins = await pinned_outs(db, rows, user)
+    return [await _conversation_out(db, c, user, pinned=pins.get(c.id)) for c in rows]
 
 
 @router.get("/messages/unread-count")
@@ -280,7 +328,8 @@ async def message_image(prefix: str, sender: User, key: str, background: Backgro
         raise AppError(400, "storage_missing")
     background.add_task(run_in_threadpool, storage.delete_objects, [key])
     try:
-        webp, w, h = await run_in_threadpool(process_news_image, data)
+        # Sohbet görselinde alt sınır yok (çıkartma, ekran görüntüsü, küçük görseller de gönderilebilsin)
+        webp, w, h = await run_in_threadpool(process_news_image, data, NEWS_LONG_EDGE, 1)
     except ProfileImageError as e:
         raise AppError(422, e.code)
     if not (await run_in_threadpool(moderate, webp)).safe:
@@ -480,6 +529,8 @@ async def edit_message(cid: uuid.UUID, mid: uuid.UUID, body: MessageEditIn, back
     [out] = await _message_outs(db, [m], user)
     background.add_task(hub.publish, [c.user_low_id, c.user_high_id], {
         "type": "message_edited", "conversation_id": str(c.id), "message": out.model_dump(mode="json")})
+    if c.pinned_message_id == m.id:
+        await _publish_pin(db, background, c, user)
     return out
 
 
@@ -495,13 +546,76 @@ async def delete_messages(cid: uuid.UUID, body: MessagesDeleteIn, background: Ba
         raise AppError(404, "not_found")
     if any(m.sender_id != user.id or m.system for m in rows):
         raise AppError(403, "cannot_delete_message")
+    unpinned = clear_pin(c, ids)  # soft_delete commit eder
     keys = await soft_delete(db, rows)
     if keys:
         background.add_task(storage.delete_objects, keys)
     deleted = [str(i) for i in ids]
     background.add_task(hub.publish, [c.user_low_id, c.user_high_id],
                         {"type": "messages_deleted", "conversation_id": str(c.id), "ids": deleted})
+    if unpinned:
+        await _publish_pin(db, background, c, user)
     return MessagesDeletedOut(ids=ids)
+
+
+# ---------- Sabitleme ----------
+async def _publish_pin(db: AsyncSession, background: BackgroundTasks, c: Conversation, user: User,
+                       pinned=_LOAD) -> PinnedOut | None:
+    if pinned is _LOAD:
+        pinned = (await pinned_outs(db, [c], user)).get(c.id)
+    background.add_task(hub.publish, [c.user_low_id, c.user_high_id], {
+        "type": "pinned", "conversation_id": str(c.id), "pinned": pinned.model_dump(mode="json") if pinned else None})
+    return pinned
+
+
+async def _pin_system(db: AsyncSession, background: BackgroundTasks, c: Conversation, user: User, code: str,
+                      message_id: uuid.UUID) -> None:
+    """"X bir mesajı sabitledi / sabitlemeyi kaldırdı" sistem mesajını ekler, commit eder ve yayınlar."""
+    now = utcnow()
+    msg = Message(id=uuid.uuid4(), conversation_id=c.id, sender_id=user.id, created_at=now, system={
+        "code": code, "actor_id": str(user.id), "target_id": None, "name": None, "message_id": str(message_id)})
+    db.add(msg)
+    c.last_message_at = now
+    await db.commit()
+    msg = await db.scalar(select(Message).where(Message.id == msg.id).options(selectinload(Message.photo)))
+    [out] = await _message_outs(db, [msg], user)
+    background.add_task(hub.publish, [c.user_low_id, c.user_high_id], {
+        "type": "message", "conversation_id": str(c.id), "status": c.status, "message": out.model_dump(mode="json")})
+
+
+@router.put("/conversations/{cid}/pin", response_model=ConversationOut,
+            dependencies=[rate_limit("message_pin", 60, 60, by="user")])
+async def pin_message(cid: uuid.UUID, body: PinIn, background: BackgroundTasks, user: User = Depends(get_current_user),
+                      db: AsyncSession = Depends(get_db)):
+    """Mesajı sabitler (sohbet başına bir tane; öncekinin yerini alır). Kabul edilmiş sohbette iki taraf da yapabilir."""
+    c = await _conversation(db, cid, user)
+    if c.status != "accepted":
+        raise AppError(409, "cannot_pin_message")
+    if await _blocked(db, user.id, c.other(user.id)):
+        raise AppError(403, "cannot_message")
+    m = await db.get(Message, body.message_id)
+    if not m or m.conversation_id != c.id or m.deleted_at is not None:
+        raise AppError(404, "not_found")
+    if m.system:
+        raise AppError(409, "cannot_pin_message")
+    if c.pinned_message_id != m.id:
+        c.pinned_message_id, c.pinned_by_id, c.pinned_at = m.id, user.id, utcnow()
+        await _pin_system(db, background, c, user, "pinned", m.id)
+        pinned = await _publish_pin(db, background, c, user)
+        return await _conversation_out(db, c, user, pinned=pinned)
+    return await _conversation_out(db, c, user)
+
+
+@router.delete("/conversations/{cid}/pin", response_model=ConversationOut)
+async def unpin_message(cid: uuid.UUID, background: BackgroundTasks, user: User = Depends(get_current_user),
+                        db: AsyncSession = Depends(get_db)):
+    c = await _conversation(db, cid, user)
+    if c.pinned_message_id is not None:
+        old = c.pinned_message_id
+        c.pinned_message_id = c.pinned_by_id = c.pinned_at = None
+        await _pin_system(db, background, c, user, "unpinned", old)
+        await _publish_pin(db, background, c, user, pinned=None)
+    return await _conversation_out(db, c, user, pinned=None)
 
 
 @router.put("/conversations/{cid}/messages/{mid}/reaction", response_model=list[ReactionOut],
