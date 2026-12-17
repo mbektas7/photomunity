@@ -49,7 +49,7 @@ function Settings() {
       <ProfileSection me={me} />
       <EquipmentSection initial={me.equipment} />
       <RightsSection me={me} />
-      <Section title={t("notifications")} lead={t("notifications_lead")}>
+      <Section id="notifications" title={t("notifications")} lead={t("notifications_lead")}>
         <NotificationSettingsForm />
       </Section>
       <CallsSection me={me} />
@@ -96,9 +96,9 @@ function CallsSection({ me }: { me: Me }) {
   );
 }
 
-function Section({ title, lead, children }: { title: string; lead?: string; children: React.ReactNode }) {
+function Section({ id, title, lead, children }: { id?: string; title: string; lead?: string; children: React.ReactNode }) {
   return (
-    <section className="mt-12 border-t border-line pt-8">
+    <section id={id} className="mt-12 scroll-mt-24 border-t border-line pt-8">
       <h2 className="text-xl font-semibold tracking-[-0.02em]">{title}</h2>
       {lead && <p className="mt-1 text-[15px] text-ink-muted">{lead}</p>}
       <div className="mt-6">{children}</div>

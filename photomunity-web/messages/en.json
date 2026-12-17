@@ -22,7 +22,8 @@
     "messages_unread": "Messages, {count} unread",
     "guide": "Guide",
     "upload_photo": "Upload photo",
-    "admin": "Admin"
+    "admin": "Admin",
+    "search": "Search"
   },
   "landing": {
     "meta_title": "Photomunity — Where photographers meet",
@@ -186,7 +187,11 @@
     "comments_count": "{count, plural, one {Comments, # comment} other {Comments, # comments}}",
     "view_all_comments": "{count, plural, one {View # comment} other {View all # comments}}",
     "open_zoom": "Open photo full screen",
-    "gear_link": "See photos shot with this gear"
+    "gear_link": "See photos shot with this gear",
+    "ai_tags": "Tags",
+    "ai_tags_hint": "Automatic tags",
+    "ai_tag_remove": "Remove tag “{tag}”",
+    "ai_tag_remove_failed": "Couldn’t remove the tag."
   },
   "profile": {
     "follow": "Follow",
@@ -327,7 +332,8 @@
     "email_title": "Email",
     "email_lead": "Informational emails. Account security emails can't be turned off.",
     "email": {
-      "contest_updated": "Email me when a contest changes"
+      "contest_updated": "Email me when a contest changes",
+      "weekly_digest": "Weekly digest"
     },
     "sound_title": "Notification sound",
     "sound_lead": "The sound for Photomunity notifications in the mobile app.",
@@ -336,6 +342,9 @@
       "default": "System default",
       "shutter": "Shutter",
       "film": "Analog film"
+    },
+    "email_desc": {
+      "weekly_digest": "Every Monday: the week’s likes and comments, new followers, the theme, events and upcoming contests."
     }
   },
   "auth": {
@@ -2459,5 +2468,44 @@
     "perm_nobody_hint": "No one can call you",
     "saved": "Saved.",
     "save_error": "Couldn't save. Try again."
+  },
+  "search": {
+    "title": "Search",
+    "lead": "Find photos by subject, place, gear or photographer. Automatic tags are searched too.",
+    "label": "Search photos or people",
+    "placeholder": "Foggy forest, milky way, Cappadocia, 50mm…",
+    "placeholder_short": "Search photos or people",
+    "clear": "Clear search",
+    "try": "Try these",
+    "examples": [
+      "fog",
+      "milky way",
+      "sunset",
+      "portrait",
+      "street",
+      "sea",
+      "bird"
+    ],
+    "hint": "Type several words to find photos that match all of them.",
+    "tabs": "Search results",
+    "photos": "Photos",
+    "people": "People",
+    "see_all_people": "All people",
+    "too_short": "Type at least 2 letters to search photos.",
+    "no_photos": "No photos found for “{q}”. Try a broader word.",
+    "no_people": "No people match “{q}”.",
+    "results_ready": "Results updated",
+    "loading": "Loading…",
+    "error": "Search is unavailable right now. Please try again shortly."
+  },
+  "unsubscribe": {
+    "title": "Email preferences",
+    "working": "Working…",
+    "done": "You’ve unsubscribed from the weekly digest.",
+    "done_body": "You won’t get the weekly digest email anymore. You can turn it back on in settings at any time.",
+    "manage": "Go to notification settings",
+    "home": "Back to home",
+    "invalid": "This link is invalid or has expired.",
+    "invalid_body": "You can turn off the weekly digest under Settings > Notifications after signing in."
   }
 }

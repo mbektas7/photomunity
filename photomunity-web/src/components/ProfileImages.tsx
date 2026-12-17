@@ -98,7 +98,9 @@ export function ProfileImages({ me }: { me: Me }) {
 
 const PUSH_TYPES = ["new_follower", "photo_liked", "photo_published", "photo_rejected", "photo_comment", "comment_reply", "contest_new", "contest_deadline", "contest_results"] as const;
 
-const EMAIL_TYPES = ["contest_updated"] as const;
+const EMAIL_TYPES = ["weekly_digest", "contest_updated"] as const;
+/** Açıklama satırı olan e-posta tercihleri */
+const EMAIL_DESCRIBED: readonly string[] = ["weekly_digest"];
 
 type Sound = "default" | "shutter" | "film";
 type NotificationPrefs = { sound?: Sound; push: Record<string, boolean>; email?: Record<string, boolean> };
@@ -138,11 +140,14 @@ export function NotificationSettingsForm() {
     onError: () => qc.invalidateQueries({ queryKey: key }),
   });
   if (!data) return null;
-  const row = (label: string, checked: boolean, onChange: (v: boolean) => void) => (
+  const row = (label: string, checked: boolean, onChange: (v: boolean) => void, description?: string, descId?: string) => (
     <li key={label} className="flex items-center justify-between gap-6 py-3">
-      <span className="text-[15px]">{label}</span>
+      <span className="min-w-0">
+        <span className="block text-[15px]">{label}</span>
+        {description && <span id={descId} className="mt-0.5 block text-sm text-ink-muted">{description}</span>}
+      </span>
       <label className="relative inline-flex shrink-0 cursor-pointer">
-        <input type="checkbox" className="peer sr-only" checked={checked} onChange={(e) => onChange(e.target.checked)} aria-label={label} />
+        <input type="checkbox" className="peer sr-only" checked={checked} onChange={(e) => onChange(e.target.checked)} aria-label={label} aria-describedby={description ? descId : undefined} />
         <span className="h-7 w-12 rounded-full bg-line transition-colors peer-checked:bg-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent" />
         <span className="absolute left-1 top-1 h-5 w-5 rounded-full bg-surface transition-transform peer-checked:translate-x-5" />
       </label>
@@ -185,7 +190,15 @@ export function NotificationSettingsForm() {
         <h3 className="text-[15px] font-semibold">{t("email_title")}</h3>
         <p className="mt-0.5 text-sm text-ink-muted">{t("email_lead")}</p>
         <ul className="mt-2 divide-y divide-line overflow-hidden rounded-card bg-surface">
-          {EMAIL_TYPES.map((type) => row(t(`email.${type}`), data.email?.[type] ?? true, (v) => save.mutate({ email: { [type]: v } })))}
+          {EMAIL_TYPES.map((type) =>
+            row(
+              t(`email.${type}`),
+              data.email?.[type] ?? true,
+              (v) => save.mutate({ email: { [type]: v } }),
+              EMAIL_DESCRIBED.includes(type) ? t(`email_desc.${type}`) : undefined,
+              `email-desc-${type}`,
+            ),
+          )}
         </ul>
       </div>
     </div>

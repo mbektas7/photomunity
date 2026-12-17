@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Aperture, Camera, Maximize2, MapPin } from "lucide-react";
+import { Aperture, Camera, Maximize2, MapPin, Sparkles, X } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { useParams } from "next/navigation";
 import { useState } from "react";
@@ -217,11 +217,14 @@ export default function PhotoPage() {
                 <ul className="flex flex-wrap gap-1.5">
                   {photo.tags.map((tag) => (
                     <li key={tag}>
-                      <ExifChip>#{tag}</ExifChip>
+                      <Link href={`/search?q=${encodeURIComponent(tag)}`} className="rounded-pill">
+                        <ExifChip className="hover:bg-line hover:text-ink">#{tag}</ExifChip>
+                      </Link>
                     </li>
                   ))}
                 </ul>
               )}
+              <AiTags photo={photo} isOwner={isOwner} />
               {photo.exif && (
                 <ExifGrid
                   exif={photo.exif}
@@ -371,5 +374,58 @@ function EditForm({ photo, busy, onCancel, onSave }: { photo: PhotoDetail; busy:
         </Button>
       </div>
     </form>
+  );
+}
+
+/** Otomatik etiketler: her biri aramaya gider; sahibi yanlış olanı × ile kaldırabilir (iyimser). */
+function AiTags({ photo, isOwner }: { photo: PhotoDetail; isOwner: boolean }) {
+  const t = useTranslations("photo");
+  const qc = useQueryClient();
+  const key = ["photo", photo.id];
+  const removeTag = useMutation({
+    mutationFn: (tag: string) => api<PhotoDetail>(`photos/${photo.id}/ai-tags?tag=${encodeURIComponent(tag)}`, { method: "DELETE" }),
+    onMutate: async (tag) => {
+      await qc.cancelQueries({ queryKey: key });
+      const prev = qc.getQueryData<PhotoDetail>(key);
+      qc.setQueryData<PhotoDetail>(key, (cur) => (cur ? { ...cur, ai_tags: (cur.ai_tags ?? []).filter((x) => x !== tag) } : cur));
+      return { prev };
+    },
+    onSuccess: (data) => qc.setQueryData(key, data),
+    onError: (_e, _tag, ctx) => ctx?.prev && qc.setQueryData(key, ctx.prev),
+  });
+  const tags = photo.ai_tags ?? [];
+  if (!tags.length) return null;
+  return (
+    <section aria-labelledby={`ai-tags-${photo.id}`} className="flex flex-col gap-2">
+      <h2 id={`ai-tags-${photo.id}`} className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-muted" title={t("ai_tags_hint")}>
+        <Sparkles className="h-3.5 w-3.5 text-accent-text" strokeWidth={2} aria-hidden />
+        {t("ai_tags")}
+        <span className="sr-only">({t("ai_tags_hint")})</span>
+      </h2>
+      <ul className="flex flex-wrap gap-1.5">
+        {tags.map((tag) => (
+          <li key={tag} className="inline-flex h-7 items-center rounded-pill bg-surface-2 text-caption font-semibold text-ink-muted">
+            <Link
+              href={`/search?q=${encodeURIComponent(tag)}`}
+              className={clsx("inline-flex h-7 items-center rounded-pill hover:text-ink", isOwner ? "pl-2.5 pr-1" : "px-2.5")}
+            >
+              {tag}
+            </Link>
+            {isOwner && (
+              <button
+                type="button"
+                onClick={() => removeTag.mutate(tag)}
+                aria-label={t("ai_tag_remove", { tag })}
+                title={t("ai_tag_remove", { tag })}
+                className="mr-0.5 grid h-6 w-6 place-items-center rounded-full hover:bg-line hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden />
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {removeTag.isError && <p className="text-caption text-danger" role="alert">{t("ai_tag_remove_failed")}</p>}
+    </section>
   );
 }

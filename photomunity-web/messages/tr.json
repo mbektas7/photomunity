@@ -22,7 +22,8 @@
     "messages_unread": "Mesajlar, {count} okunmamış",
     "guide": "Rehber",
     "upload_photo": "Fotoğraf yükle",
-    "admin": "Yönetim"
+    "admin": "Yönetim",
+    "search": "Ara"
   },
   "landing": {
     "meta_title": "Photomunity — Fotoğrafçıların buluştuğu yer",
@@ -186,7 +187,11 @@
     "comments_count": "Yorumlar, {count} yorum",
     "view_all_comments": "{count} yorumun tümünü gör",
     "open_zoom": "Fotoğrafı tam ekran aç",
-    "gear_link": "Bu ekipmanla çekilenleri gör"
+    "gear_link": "Bu ekipmanla çekilenleri gör",
+    "ai_tags": "Etiketler",
+    "ai_tags_hint": "Otomatik etiketler",
+    "ai_tag_remove": "“{tag}” etiketini kaldır",
+    "ai_tag_remove_failed": "Etiket kaldırılamadı."
   },
   "profile": {
     "follow": "Takip et",
@@ -327,7 +332,8 @@
     "email_title": "E-posta",
     "email_lead": "Bilgilendirme e-postaları. Hesap güvenliğiyle ilgili e-postalar kapatılamaz.",
     "email": {
-      "contest_updated": "Yarışma değişikliklerini e-postayla bildir"
+      "contest_updated": "Yarışma değişikliklerini e-postayla bildir",
+      "weekly_digest": "Haftalık özet"
     },
     "sound_title": "Bildirim sesi",
     "sound_lead": "Mobil uygulamada Photomunity bildirimlerinde çalacak ses.",
@@ -336,6 +342,9 @@
       "default": "Sistem varsayılanı",
       "shutter": "Deklanşör",
       "film": "Analog film"
+    },
+    "email_desc": {
+      "weekly_digest": "Her pazartesi: haftanın beğeni ve yorumları, yeni takipçiler, tema, etkinlikler ve yaklaşan yarışmalar."
     }
   },
   "auth": {
@@ -2459,5 +2468,44 @@
     "perm_nobody_hint": "Kimse seni arayamaz",
     "saved": "Kaydedildi.",
     "save_error": "Kaydedilemedi. Tekrar dene."
+  },
+  "search": {
+    "title": "Ara",
+    "lead": "Fotoğrafları konu, yer, ekipman ya da fotoğrafçıya göre bul. Otomatik etiketler de aranır.",
+    "label": "Fotoğraf veya kişi ara",
+    "placeholder": "Sisli orman, samanyolu, Kapadokya, 50mm…",
+    "placeholder_short": "Fotoğraf veya kişi ara",
+    "clear": "Aramayı temizle",
+    "try": "Şunları dene",
+    "examples": [
+      "sis",
+      "samanyolu",
+      "gün batımı",
+      "portre",
+      "sokak",
+      "deniz",
+      "kuş"
+    ],
+    "hint": "Birden fazla kelime yazarsan hepsini içeren kareler gelir.",
+    "tabs": "Arama sonuçları",
+    "photos": "Fotoğraflar",
+    "people": "Kişiler",
+    "see_all_people": "Tüm kişiler",
+    "too_short": "Fotoğraf aramak için en az 2 harf yaz.",
+    "no_photos": "“{q}” için fotoğraf bulunamadı. Daha genel bir kelime dene.",
+    "no_people": "“{q}” ile eşleşen kişi yok.",
+    "results_ready": "Sonuçlar güncellendi",
+    "loading": "Yükleniyor…",
+    "error": "Arama şu an yapılamadı. Biraz sonra tekrar dene."
+  },
+  "unsubscribe": {
+    "title": "E-posta tercihleri",
+    "working": "İşleniyor…",
+    "done": "Haftalık özetten çıkıldı.",
+    "done_body": "Artık haftalık özet e-postası almayacaksın. İstediğin zaman ayarlardan yeniden açabilirsin.",
+    "manage": "Bildirim ayarlarına git",
+    "home": "Ana sayfaya dön",
+    "invalid": "Bu bağlantı geçersiz veya süresi dolmuş.",
+    "invalid_body": "Haftalık özeti giriş yaptıktan sonra Ayarlar > Bildirimler bölümünden kapatabilirsin."
   }
 }

@@ -5,13 +5,13 @@ import clsx from "clsx";
 import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback } from "react";
-import { Map as MapIcon } from "lucide-react";
+import { Map as MapIcon, Search } from "lucide-react";
 import { AdSlot } from "@/components/AdSlot";
 import { ContestMini } from "@/components/community";
 import { JustifiedWall } from "@/components/JustifiedWall";
 import { ThemeBanner } from "@/components/themes";
 import { buttonClass } from "@/components/ui";
-import { Link } from "@/i18n/navigation";
+import { Link, useRouter } from "@/i18n/navigation";
 import { api } from "@/lib/api";
 import { useLoadMore, usePhotoPages } from "@/lib/hooks";
 import type { ContestCard } from "@/lib/types";
@@ -56,9 +56,12 @@ function Explore() {
           <h1 className="flex items-center gap-3 text-[34px] font-bold leading-none tracking-[-0.04em] sm:text-[44px]">{t("title")} <HowItWorks module="explore" auto={tab !== "critique"} /></h1>
           <p className="mt-3 max-w-[56ch] text-ink-muted">{t("lead")}</p>
         </div>
-        <Link href="/map" className={buttonClass("secondary", "bg-surface hover:bg-surface-2")}>
-          <MapIcon className="h-[18px] w-[18px]" strokeWidth={1.8} aria-hidden /> {t("open_map")}
-        </Link>
+        <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
+          <ExploreSearch />
+          <Link href="/map" className={buttonClass("secondary", "bg-surface hover:bg-surface-2")}>
+            <MapIcon className="h-[18px] w-[18px]" strokeWidth={1.8} aria-hidden /> {t("open_map")}
+          </Link>
+        </div>
       </div>
 
       <ThemeBanner className="mb-8" />
@@ -104,5 +107,36 @@ function Explore() {
       <div ref={sentinel} className="h-px" />
       {isFetchingNextPage && <p className="py-8 text-center text-sm text-ink-muted">{t("loading")}</p>}
     </div>
+  );
+}
+
+/** Keşfet başlığındaki arama kutusu: Enter ile arama sayfasını açar. */
+function ExploreSearch() {
+  const t = useTranslations("search");
+  const router = useRouter();
+  return (
+    <form
+      role="search"
+      className="min-w-0 flex-1 sm:w-[300px] sm:flex-none"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const q = String(new FormData(e.currentTarget).get("q") ?? "").trim();
+        router.push(q ? `/search?q=${encodeURIComponent(q)}` : "/search");
+      }}
+    >
+      <label className="flex h-11 items-center gap-2 rounded-pill bg-surface px-4 focus-within:outline-2 focus-within:outline-accent">
+        <Search className="h-[18px] w-[18px] shrink-0 text-ink-muted" aria-hidden />
+        <span className="sr-only">{t("label")}</span>
+        <input
+          name="q"
+          type="search"
+          placeholder={t("placeholder_short")}
+          autoComplete="off"
+          enterKeyHint="search"
+          maxLength={100}
+          className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-ink-muted focus-visible:outline-none"
+        />
+      </label>
+    </form>
   );
 }

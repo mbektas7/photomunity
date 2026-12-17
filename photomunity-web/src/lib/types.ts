@@ -103,6 +103,8 @@ export type PhotoStatus = "pending" | "processing" | "published" | "rejected";
 export type PhotoDetail = PhotoCard & {
   description: string | null;
   tags: string[];
+  /** Otomatik etiketler (istek diline göre, küçük harf; sahibinin kaldırdıkları hariç) */
+  ai_tags?: string[];
   width: number | null;
   height: number | null;
   exif: Exif | null;

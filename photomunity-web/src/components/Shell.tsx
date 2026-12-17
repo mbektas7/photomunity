@@ -9,6 +9,7 @@ import {
   Map as MapIcon,
   MessageCircle,
   Plus,
+  Search,
   Trophy,
   UserRound,
   UsersRound,
@@ -154,6 +155,15 @@ export function Header() {
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-1.5 sm:gap-3">
+          <Link
+            href="/search"
+            aria-label={t("search")}
+            title={t("search")}
+            aria-current={pathname.startsWith("/search") ? "page" : undefined}
+            className="grid h-11 w-11 place-items-center rounded-full text-ink-muted hover:bg-surface hover:text-ink aria-[current=page]:text-ink"
+          >
+            <Search className="h-[21px] w-[21px]" strokeWidth={1.9} aria-hidden />
+          </Link>
           <LocaleSwitch className={me ? "max-md:hidden" : undefined} />
           {!isLoading && !me && (
             <>
@@ -196,6 +206,7 @@ export function Sidebar() {
   const items: NavItem[] = [
     { href: "/feed", label: t("feed"), icon: House },
     { href: "/explore", label: t("explore"), icon: Compass },
+    { href: "/search", label: t("search"), icon: Search },
     { href: "/communities", label: t("communities"), icon: UsersRound },
     { href: "/contests", label: t("contests"), icon: Trophy },
     { href: "/map", label: t("map"), icon: MapIcon },
