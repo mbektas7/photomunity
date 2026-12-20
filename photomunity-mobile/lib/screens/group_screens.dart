@@ -930,6 +930,15 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
               icon: const Icon(LucideIcons.logOut, size: 18),
               label: BusyLabel(busy: _busy == 'leave', label: t('groups.leave')),
             ),
+            if (g.createdBy != me?.id) ...[
+              const SizedBox(height: Space.s2),
+              TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: p.inkMuted, minimumSize: const Size.fromHeight(48)),
+                onPressed: () => reportContent(context, ref, 'group', g.id),
+                icon: const Icon(LucideIcons.flag, size: 18),
+                label: Text(t('report.button_group')),
+              ),
+            ],
           ],
         ),
       ),

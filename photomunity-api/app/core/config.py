@@ -138,6 +138,17 @@ class Settings(BaseSettings):
     api_public_url: str = ""
     digest_batch_size: int = 200
 
+    # Yasal ve iletişim bilgileri (yönetim panelinden girilir; GET /site-info ile web ve uygulamaya açılır).
+    # Gizli değildir: gizlilik politikası, koşullar, destek sayfası ve e-posta alt bilgisinde görünür.
+    legal_entity_name: str = ""
+    legal_address: str = ""
+    contact_email: str = ""
+    support_email: str = ""  # boşsa contact_email kullanılır; yeni şikâyet uyarı e-postaları buraya gider
+
+    @property
+    def effective_support_email(self) -> str:
+        return self.support_email or self.contact_email
+
     @model_validator(mode="after")
     def _production_guard(self) -> "Settings":
         """Üretimde geliştirme varsayılanlarıyla açılmayı engeller."""

@@ -10,6 +10,7 @@ import '../core/models.dart';
 import '../core/theme.dart';
 import '../state/providers.dart';
 import 'event_screens.dart';
+import '../widgets/chat_extras.dart' show ReportMenuButton;
 import '../widgets/common.dart';
 import '../widgets/community_widgets.dart';
 import '../widgets/photo_widgets.dart';
@@ -202,6 +203,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                   icon: const Icon(LucideIcons.settings),
                   onPressed: () => context.push('/c/${c.slug}/settings'),
                 ),
+              if (c.myRole != 'owner') ReportMenuButton(type: 'community', id: c.id),
             ],
           ),
           SliverToBoxAdapter(

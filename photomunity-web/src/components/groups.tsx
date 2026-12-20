@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ArrowLeft, Camera, Check, MoreHorizontal, Search, Shield, Trash2, UserPlus, X } from "lucide-react";
+import { ArrowLeft, Camera, Check, Flag, MoreHorizontal, Search, Shield, Trash2, UserPlus, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link, useRouter } from "@/i18n/navigation";
@@ -12,6 +12,7 @@ import { initials } from "@/lib/format";
 import type { ChatMessage, Group, GroupMember, InviteSkip, UserCard } from "@/lib/types";
 import { Avatar } from "./Avatar";
 import { ConfirmDialog } from "./chat-extras";
+import { ReportDialog } from "./ReportDialog";
 import { Button, Notice, TextField, Toggle, buttonClass } from "./ui";
 
 const IMAGE_TYPES = "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic";
@@ -388,6 +389,8 @@ type Confirm =
 
 export function GroupInfo({ group, meId }: { group: Group; meId: string }) {
   const t = useTranslations("groups");
+  const tr = useTranslations("report");
+  const [reporting, setReporting] = useState(false);
   const tm = useTranslations("messages");
   const qc = useQueryClient();
   const router = useRouter();
@@ -643,11 +646,18 @@ export function GroupInfo({ group, meId }: { group: Group; meId: string }) {
           </section>
         )}
 
-        <section className="mt-6">
+        <section className="mt-6 flex flex-wrap gap-2">
           <button type="button" onClick={() => setConfirm({ kind: "leave" })} disabled={leave.isPending}
             className="inline-flex min-h-11 items-center gap-2 rounded-pill px-4 text-[15px] font-semibold text-danger hover:bg-danger/10">
             <Trash2 className="h-[18px] w-[18px]" aria-hidden /> {t("leave")}
           </button>
+          {group.created_by !== meId && (
+            <button type="button" onClick={() => setReporting(true)}
+              className="inline-flex min-h-11 items-center gap-2 rounded-pill px-4 text-[15px] font-semibold text-ink-muted hover:bg-surface-2 hover:text-ink">
+              <Flag className="h-[18px] w-[18px]" aria-hidden /> {tr("button_group")}
+            </button>
+          )}
+          <ReportDialog targetType="group" targetId={group.id} open={reporting} onClose={() => setReporting(false)} />
         </section>
       </div>
 

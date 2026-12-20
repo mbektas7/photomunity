@@ -23,7 +23,8 @@
     "guide": "Rehber",
     "upload_photo": "Fotoğraf yükle",
     "admin": "Yönetim",
-    "search": "Ara"
+    "search": "Ara",
+    "support": "Yardım ve destek"
   },
   "landing": {
     "meta_title": "Photomunity — Fotoğrafçıların buluştuğu yer",
@@ -122,7 +123,8 @@
     "guide_link": "Ayar rehberi",
     "planner_moon_lit": "%{pct} aydınlık",
     "foot_privacy": "Gizlilik",
-    "foot_terms": "Koşullar"
+    "foot_terms": "Koşullar",
+    "foot_support": "Destek"
   },
   "feed": {
     "title": "Akış",
@@ -327,7 +329,8 @@
       "contest_deadline": "Yarışma son gün hatırlatması",
       "contest_results": "Yarışma sonuçları",
       "photo_comment": "Fotoğraflarına yorumlar",
-      "comment_reply": "Yorumlarına cevaplar"
+      "comment_reply": "Yorumlarına cevaplar",
+      "report_new": "Yeni şikâyetler (yönetici)"
     },
     "email_title": "E-posta",
     "email_lead": "Bilgilendirme e-postaları. Hesap güvenliğiyle ilgili e-postalar kapatılamaz.",
@@ -413,7 +416,11 @@
       "harassment": "Taciz veya zorbalık",
       "copyright": "Telif hakkı ihlali (bu fotoğraf başkasına ait)",
       "other": "Diğer"
-    }
+    },
+    "button_community": "Topluluğu şikâyet et",
+    "button_group": "Grubu şikâyet et",
+    "button_critique": "Eleştiriyi şikâyet et",
+    "button_event": "Etkinliği şikâyet et"
   },
   "communities": {
     "title": "Topluluklar",
@@ -1547,7 +1554,15 @@
     "int_t_model_not_found": "Anahtar çalışıyor ama model bulunamadı.",
     "int_t_network_error": "Servise ulaşılamadı.",
     "int_t_failed": "Test başarısız.",
-    "int_t_not_testable": "Bu alan test edilemez."
+    "int_t_not_testable": "Bu alan test edilemez.",
+    "type_community": "Topluluk",
+    "type_group": "Grup",
+    "type_critique": "Eleştiri",
+    "type_event": "Etkinlik",
+    "target_meta": "{type} · sorumlu @{username} · {n} şikâyet",
+    "open_target": "Sayfayı aç",
+    "group_private_hint": "Grup sohbetleri yalnız üyelere açıktır; içerik kaldırılamaz. Gerekirse grubu kuran kişiyi devre dışı bırakın.",
+    "int_group_legal": "Yasal ve iletişim"
   },
   "comments": {
     "title": "Yorumlar",
@@ -2550,5 +2565,32 @@
     "home": "Ana sayfaya dön",
     "invalid": "Bu bağlantı geçersiz veya süresi dolmuş.",
     "invalid_body": "Haftalık özeti giriş yaptıktan sonra Ayarlar > Bildirimler bölümünden kapatabilirsin."
+  },
+  "support": {
+    "title": "Yardım ve destek",
+    "lead": "Photomunity ile ilgili sık sorulan sorular ve bize nasıl ulaşabileceğin.",
+    "contact_title": "Bize ulaş",
+    "contact_body": "Sorun, öneri ya da hesabınla ilgili talepler için e-posta gönder; genellikle birkaç iş günü içinde yanıtlarız.",
+    "contact_missing": "Destek e-postası henüz tanımlanmadı.",
+    "faq_title": "Sık sorulan sorular",
+    "faq": {
+      "delete_q": "Hesabımı nasıl silerim?",
+      "delete_a": "Ayarlar → Hesabı sil adımını izle. Uygulamada: Profil → Ayarlar → Hesabı sil. Silme kalıcıdır; fotoğrafların, yorumların, mesajların ve profilin kaldırılır. Apple ile giriş yaptıysan Apple erişimi de iptal edilir.",
+      "report_q": "Bir içeriği ya da kullanıcıyı nasıl şikâyet ederim?",
+      "report_a": "Fotoğraf, yorum, mesaj, profil, topluluk, grup, eleştiri veya etkinlikteki ⋯ menüsünden “Şikâyet et”i seç, bir sebep işaretle ve istersen not ekle. Şikâyetler yönetim ekibine anında iletilir ve en kısa sürede incelenir; uygunsuz içerik kaldırılır, gerekirse hesap kapatılır.",
+      "block_q": "Birini nasıl engellerim?",
+      "block_a": "Kişinin profilindeki menüden “Engelle”yi seç. Engellediğin kişi seni göremez, sana mesaj atamaz ve arayamaz; onun fotoğrafları ve yorumları da sana gösterilmez.",
+      "messages_q": "Mesajlar ve aramalar nasıl çalışır?",
+      "messages_a": "Takip etmediğin biri ilk kez yazdığında mesaj isteği olarak gelir; sen kabul edene kadar sohbet açılmaz. Sesli ve görüntülü arama yalnız kabul edilmiş birebir sohbetlerde yapılabilir. Seni kimlerin arayabileceğini Ayarlar → Beni kimler arayabilir bölümünden seçebilirsin (herkes, takip ettiklerim, hiç kimse). Aramalar kaydedilmez.",
+      "privacy_q": "Konumum ve gizliliğim",
+      "privacy_a": "Fotoğraftaki GPS bilgisi yayına girerken herkese açık kopyalardan silinir. Haritada görünmeyi sen seçersin ve konumun yaklaşık 5 km'ye yuvarlanır. Profilini gizli yapabilir, konum iznini cihaz ayarlarından istediğin zaman kapatabilirsin.",
+      "contests_q": "Yarışmalar ve haftalık temalar nasıl işler?",
+      "contests_a": "Yarışmaları topluluklar açar; her yarışmaya bir kareyle katılırsın. Kazananlar yarışmaya göre jüri puanıyla ya da halk oylamasıyla belirlenir ve sonuç tarihinde ilan edilir. Haftalık temada her hafta yeni bir konu açılır; en çok beğeni alan kare kazanır.",
+      "password_q": "Şifremi unuttum",
+      "password_a": "Giriş ekranında “Şifremi unuttum”a dokun ve e-posta adresini yaz; şifre sıfırlama bağlantısı gönderilir. E-posta gelmediyse spam klasörüne bak. Apple veya Google ile giriş yaptıysan şifreye ihtiyacın yoktur."
+    },
+    "legal_title": "Yasal",
+    "privacy": "Gizlilik politikası",
+    "terms": "Kullanım koşulları"
   }
 }

@@ -15,19 +15,22 @@ import { relativeTime } from "@/lib/relative-time";
 
 const REASONS = ["all", "nudity", "spam", "harassment", "copyright", "violence", "other"] as const;
 type Action = "hide_photo" | "disable_user" | "dismiss" | "remove_content";
-const TYPES = ["all", "photo", "user", "comment", "message"] as const;
+const TYPES = ["all", "photo", "user", "comment", "message", "community", "group", "critique", "event"] as const;
+type ContentKind = "comment" | "message" | "community" | "group" | "critique" | "event";
+const CONTENT_KINDS: readonly string[] = ["comment", "message", "community", "group", "critique", "event"];
 
-/** Yorum ve mesaj şikâyetlerinde içerik önizlemesi; görseller kırpılmaz. */
-function ContentPreview({ c, kind }: { c: ReportContent; kind: "comment" | "message" }) {
+/** Yorum, mesaj, topluluk, grup, eleştiri ve etkinlik şikâyetlerinde içerik önizlemesi; görseller kırpılmaz. */
+function ContentPreview({ c, kind }: { c: ReportContent; kind: ContentKind }) {
   const t = useTranslations("admin");
   const locale = useLocale();
   return (
     <div className="rounded-2xl bg-surface-2 p-3.5">
       <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[12.5px] text-ink-muted">
-        <Chip>{t(kind === "comment" ? "type_comment" : "type_message")}</Chip>
+        <Chip>{t(`type_${kind}`)}</Chip>
         {relativeTime(c.created_at, locale)}
         {c.removed && <Chip tone="warn">{t("content_removed")}</Chip>}
       </div>
+      {c.title && <p className="mb-1.5 break-words text-[16px] font-bold">{c.title}</p>}
       {c.image_url && (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={c.image_url} alt="" className="mb-2 block h-auto max-h-[50vh] w-auto max-w-full rounded-xl object-contain" />
@@ -38,7 +41,7 @@ function ContentPreview({ c, kind }: { c: ReportContent; kind: "comment" | "mess
       )}
       {c.body ? (
         <p className="whitespace-pre-line break-words text-[15px] leading-[22px]">{c.body}</p>
-      ) : !c.image_url && !c.gif_url ? (
+      ) : !c.image_url && !c.gif_url && !c.title ? (
         <p className="text-[14px] italic text-ink-muted">{t("content_empty")}</p>
       ) : null}
       {kind === "comment" && c.photo_id && (
@@ -46,12 +49,19 @@ function ContentPreview({ c, kind }: { c: ReportContent; kind: "comment" | "mess
           <ExternalLink className="h-3.5 w-3.5" />{t("open_photo")}
         </Link>
       )}
+      {kind !== "comment" && c.link && (
+        <Link href={c.link} className="mt-2.5 inline-flex items-center gap-1.5 text-[13px] font-bold text-accent-text hover:underline">
+          <ExternalLink className="h-3.5 w-3.5" />{kind === "critique" ? t("open_photo") : t("open_target")}
+        </Link>
+      )}
+      {kind === "group" && <p className="mt-2.5 text-[12.5px] text-ink-muted">{t("group_private_hint")}</p>}
     </div>
   );
 }
 
 function contentLine(c: ReportContent | null, t: (k: string) => string) {
   if (!c) return "—";
+  if (c.title) return c.title;
   if (c.body) return `“${c.body}”`;
   if (c.image_url) return t("content_image");
   if (c.gif_url) return "GIF";
@@ -59,7 +69,7 @@ function contentLine(c: ReportContent | null, t: (k: string) => string) {
 }
 
 function isContent(g: ReportGroup) {
-  return g.target_type === "comment" || g.target_type === "message";
+  return CONTENT_KINDS.includes(g.target_type);
 }
 
 export default function AdminReports() {
@@ -159,7 +169,7 @@ export default function AdminReports() {
                       {g.photo.hidden && <span className="absolute left-2.5 top-2.5"><Chip tone="warn">{t("auto_hidden")}</Chip></span>}
                     </div>
                   ) : isContent(g) ? (
-                    g.content ? <ContentPreview c={g.content} kind={g.target_type as "comment" | "message"} /> : <Notice>{t("content_missing")}</Notice>
+                    g.content ? <ContentPreview c={g.content} kind={g.target_type as ContentKind} /> : <Notice>{t("content_missing")}</Notice>
                   ) : g.owner && <Avatar name={g.owner.display_name} url={g.owner.avatar_url} size={96} />}
                   {g.owner && (
                     <div className="mt-3 flex items-center gap-2.5">
@@ -180,7 +190,9 @@ export default function AdminReports() {
                     {g.photo
                       ? t("photo_meta", { when: relativeTime(g.photo.created_at, locale), n: g.reports.length })
                       : isContent(g)
-                        ? t(g.target_type === "comment" ? "comment_meta" : "message_meta", { username: g.owner?.username ?? "—", n: g.reports.length })
+                        ? g.target_type === "comment" || g.target_type === "message"
+                          ? t(g.target_type === "comment" ? "comment_meta" : "message_meta", { username: g.owner?.username ?? "—", n: g.reports.length })
+                          : t("target_meta", { type: t(`type_${g.target_type}` as "type_all"), username: g.owner?.username ?? "—", n: g.reports.length })
                         : t("user_target_meta", { n: g.reports.length })}
                   </p>
                   <h3 className="mt-4 text-[13px] font-bold text-ink-muted">{t("reporters")}</h3>
@@ -200,11 +212,11 @@ export default function AdminReports() {
                     <>
                       <h3 className="mt-5 text-[13px] font-bold text-ink-muted">{t("decision")}</h3>
                       <div className="mt-2 flex flex-wrap gap-2">
-                        {isContent(g) && !g.content?.removed && (
+                        {isContent(g) && g.target_type !== "group" && g.content && !g.content.removed && (
                           <ActionButton tone="dark" icon={Trash2} disabled={resolve.isPending} onClick={() => decide("remove_content", t("act_remove_content"), true)}>{t("act_remove_content")}</ActionButton>
                         )}
                         {g.photo && <ActionButton tone="dark" icon={EyeOff} disabled={resolve.isPending} onClick={() => decide("hide_photo", t("act_hide_photo"))}>{t("act_hide_photo")}</ActionButton>}
-                        <ActionButton tone="danger" icon={Ban} disabled={resolve.isPending} onClick={() => decide("disable_user", t("act_disable_user"), true)}>{t("act_disable_user")}</ActionButton>
+                        {(g.owner || g.target_type === "user") && <ActionButton tone="danger" icon={Ban} disabled={resolve.isPending} onClick={() => decide("disable_user", t("act_disable_user"), true)}>{t("act_disable_user")}</ActionButton>}
                         <ActionButton icon={Check} disabled={resolve.isPending} onClick={() => decide("dismiss", g.photo ? t("act_dismiss_photo") : t("act_dismiss"))}>
                           {g.photo ? t("act_dismiss_photo") : t("act_dismiss")}
                         </ActionButton>

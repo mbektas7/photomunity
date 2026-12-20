@@ -9,6 +9,7 @@ import 'router.dart';
 import 'screens/call_screen.dart';
 import 'state/call_controller.dart';
 import 'state/providers.dart';
+import 'widgets/design.dart' show openWebRoute;
 
 class PhotomunityApp extends ConsumerWidget {
   const PhotomunityApp({super.key});
@@ -38,7 +39,8 @@ class PhotomunityApp extends ConsumerWidget {
     ref.listen(pendingRouteProvider, (_, route) {
       if (route == null) return;
       ref.read(pendingRouteProvider.notifier).clear();
-      if (ref.read(authProvider).asData?.value != null) router.push(route);
+      if (ref.read(authProvider).asData?.value == null) return;
+      if (!openWebRoute(route, ref.read(localeProvider).languageCode)) router.push(route);
     });
     // Arama ekranı: gelen/giden arama başlayınca (oturum açılış yönlendirmesi bittikten sonra) açılır
     ref.listen(callProvider, (prev, next) {

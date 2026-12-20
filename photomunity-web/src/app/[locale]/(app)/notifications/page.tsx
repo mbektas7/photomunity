@@ -22,6 +22,8 @@ function changedFields(n: AppNotification) {
 }
 
 function target(n: AppNotification) {
+  // Yeni şikâyet (yalnız site yöneticilerine gider): yönetim panelindeki şikâyet kuyruğu
+  if (n.type === "report_new") return "/admin/reports";
   // Mesaj isteği: istekler klasöründeki sohbete gider
   if (n.type === "message_request" && n.data.conversation_id) return `/messages/${n.data.conversation_id}?folder=requests`;
   // Grup daveti: bekleyen davetlerin listelendiği "Gruplar" sekmesi (kabul edilince grup açılır)

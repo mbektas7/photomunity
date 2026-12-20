@@ -23,7 +23,8 @@
     "guide": "Guide",
     "upload_photo": "Upload photo",
     "admin": "Admin",
-    "search": "Search"
+    "search": "Search",
+    "support": "Help & support"
   },
   "landing": {
     "meta_title": "Photomunity — Where photographers meet",
@@ -122,7 +123,8 @@
     "guide_link": "Settings guide",
     "planner_moon_lit": "{pct}% lit",
     "foot_privacy": "Privacy",
-    "foot_terms": "Terms"
+    "foot_terms": "Terms",
+    "foot_support": "Support"
   },
   "feed": {
     "title": "Feed",
@@ -327,7 +329,8 @@
       "contest_deadline": "Contest last-day reminders",
       "contest_results": "Contest results",
       "photo_comment": "Comments on your photos",
-      "comment_reply": "Replies to your comments"
+      "comment_reply": "Replies to your comments",
+      "report_new": "New reports (admin)"
     },
     "email_title": "Email",
     "email_lead": "Informational emails. Account security emails can't be turned off.",
@@ -413,7 +416,11 @@
       "harassment": "Harassment or bullying",
       "copyright": "Copyright (this photo belongs to someone else)",
       "other": "Other"
-    }
+    },
+    "button_community": "Report community",
+    "button_group": "Report group",
+    "button_critique": "Report critique",
+    "button_event": "Report event"
   },
   "communities": {
     "title": "Communities",
@@ -1547,7 +1554,15 @@
     "int_t_model_not_found": "The key works but the model wasn't found.",
     "int_t_network_error": "Couldn't reach the service.",
     "int_t_failed": "The test failed.",
-    "int_t_not_testable": "This field can't be tested."
+    "int_t_not_testable": "This field can't be tested.",
+    "type_community": "Community",
+    "type_group": "Group",
+    "type_critique": "Critique",
+    "type_event": "Event",
+    "target_meta": "{type} · responsible @{username} · {n} reports",
+    "open_target": "Open page",
+    "group_private_hint": "Group chats are visible to members only and can't be removed. Disable the group's creator if needed.",
+    "int_group_legal": "Legal & contact"
   },
   "comments": {
     "title": "Comments",
@@ -2550,5 +2565,32 @@
     "home": "Back to home",
     "invalid": "This link is invalid or has expired.",
     "invalid_body": "You can turn off the weekly digest under Settings > Notifications after signing in."
+  },
+  "support": {
+    "title": "Help & support",
+    "lead": "Frequently asked questions about Photomunity and how to reach us.",
+    "contact_title": "Contact us",
+    "contact_body": "Email us about problems, ideas or requests about your account; we usually reply within a few business days.",
+    "contact_missing": "A support email hasn't been set yet.",
+    "faq_title": "Frequently asked questions",
+    "faq": {
+      "delete_q": "How do I delete my account?",
+      "delete_a": "Go to Settings → Delete account. In the app: Profile → Settings → Delete account. Deletion is permanent; your photos, comments, messages and profile are removed. If you signed in with Apple, Apple access is revoked too.",
+      "report_q": "How do I report content or a user?",
+      "report_a": "Choose “Report” from the ⋯ menu on a photo, comment, message, profile, community, group, critique or event, pick a reason and optionally add a note. Reports reach the moderation team immediately and are reviewed promptly; offending content is removed and accounts are disabled when needed.",
+      "block_q": "How do I block someone?",
+      "block_a": "Choose “Block” from the menu on their profile. People you block can't see you, message you or call you, and you won't see their photos or comments.",
+      "messages_q": "How do messages and calls work?",
+      "messages_a": "When someone you don't follow writes to you for the first time it arrives as a message request; the conversation opens only after you accept. Voice and video calls are only possible in accepted one-to-one conversations. Choose who can call you in Settings → Who can call me (everyone, people I follow, nobody). Calls are not recorded.",
+      "privacy_q": "Location and privacy",
+      "privacy_a": "GPS data inside your photos is removed from public copies when they're published. You choose whether to appear on the map, and your location is rounded to about 5 km. You can make your profile private and turn off location access in your device settings at any time.",
+      "contests_q": "How do contests and weekly themes work?",
+      "contests_a": "Communities run contests; you enter each one with a single photo. Depending on the contest, winners are decided by jury scores or by a public vote and announced on the results date. A new weekly theme opens every week; the most liked photo wins.",
+      "password_q": "I forgot my password",
+      "password_a": "Tap “Forgot password” on the sign-in screen and enter your email; we'll send you a reset link. Check your spam folder if it doesn't arrive. If you sign in with Apple or Google you don't need a password."
+    },
+    "legal_title": "Legal",
+    "privacy": "Privacy policy",
+    "terms": "Terms of use"
   }
 }

@@ -421,8 +421,12 @@ class ProfileImageCompleteIn(BaseModel):
 
 
 # ---------- Şikayet ----------
+REPORT_TARGETS = ("photo", "user", "comment", "message", "community", "group", "critique", "event")
+ReportTarget = Literal["photo", "user", "comment", "message", "community", "group", "critique", "event"]
+
+
 class ReportIn(BaseModel):
-    target_type: Literal["photo", "user", "comment", "message"]
+    target_type: ReportTarget
     target_id: uuid.UUID
     reason: Literal["spam", "nudity", "violence", "harassment", "copyright", "other"]
     note: str | None = Field(default=None, max_length=1000)

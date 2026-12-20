@@ -486,12 +486,17 @@ class AppNotification {
       routeFor(data, photoId: photoId, username: actor?.username, type: type);
 }
 
+/// Uygulamada değil, web sitesinde (tarayıcıda) açılacak rotaların öneki: "web:/admin/reports".
+const webRoutePrefix = 'web:';
+
 String routeFor(Map<String, String> data, {String? photoId, String? username, String? type}) {
   final link = data['link'];
   if (link != null && link.startsWith('/')) return link; // yönetim duyurusu
   // Grup sohbetleri: davet → istekler ekranı (grup davetleri), yeni mesaj → o grup
   final group = data['group_id'];
   final kind = type ?? data['type'];
+  // Yeni şikâyet (yalnız site yöneticilerine gider): web yönetim panelindeki şikâyet kuyruğu, tarayıcıda
+  if (kind == 'report_new') return '$webRoutePrefix/admin/reports';
   if (kind == 'group_invite') return '/messages?tab=requests';
   if (group != null) return '/messages/groups/$group';
   final contest = data['contest_id'];

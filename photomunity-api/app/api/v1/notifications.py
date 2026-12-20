@@ -16,6 +16,7 @@ from app.services import storage
 from app.services.notifications import EMAIL_DEFAULTS, PUSH_DEFAULTS, render
 
 router = APIRouter(tags=["notifications"])
+ADMIN_ONLY_PUSH = {"report_new"}  # yalnız site yöneticilerinin ayarlarında görünür
 
 
 async def _unread(db: AsyncSession, user_id) -> int:
@@ -84,7 +85,8 @@ def _settings(user: User) -> NotificationSettings:
     saved = (user.notification_prefs or {}).get("push", {})
     saved_email = (user.notification_prefs or {}).get("email", {})
     return NotificationSettings(sound=user_sound(user.notification_prefs),
-                                push={k: bool(saved.get(k, v)) for k, v in PUSH_DEFAULTS.items()},
+                                push={k: bool(saved.get(k, v)) for k, v in PUSH_DEFAULTS.items()
+                                      if k not in ADMIN_ONLY_PUSH or user.is_admin},
                                 email={k: bool(saved_email.get(k, v)) for k, v in EMAIL_DEFAULTS.items()})
 
 

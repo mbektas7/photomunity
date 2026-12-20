@@ -42,6 +42,7 @@ PUSH_DEFAULTS: dict[str, bool] = {
     "group_invite": True,
     "new_group_message": True,
     "call_missed": True,
+    "report_new": True,  # yalnız site yöneticilerine gider (App Review 1.2: şikâyetlere zamanında müdahale)
 }
 
 # E-posta tercihleri (yalnız bilgilendirme e-postaları; hesap güvenliği e-postaları kapatılamaz)
@@ -82,6 +83,15 @@ TEXT: dict[str, dict[str, str]] = {
     "new_group_message": {"tr": "{group} · {actor}: {preview}", "en": "{group} · {actor}: {preview}"},
     # {call_kind} bildirimin verisindeki kind'dan (video | audio) dile göre üretilir
     "call_missed": {"tr": "{actor} seni {call_kind} aradı (cevapsız arama).", "en": "Missed {call_kind} call from {actor}."},
+    # Yöneticilere: {target} verideki target_type'tan dile göre üretilir
+    "report_new": {"tr": "Yeni şikâyet: {target}. İncelemek için dokun.", "en": "New report: {target}. Tap to review."},
+}
+
+REPORT_TARGET_TEXT: dict[str, dict[str, str]] = {
+    "tr": {"photo": "fotoğraf", "user": "kullanıcı", "comment": "yorum", "message": "mesaj", "community": "topluluk",
+           "group": "grup", "critique": "eleştiri", "event": "etkinlik"},
+    "en": {"photo": "photo", "user": "user", "comment": "comment", "message": "message", "community": "community",
+           "group": "group", "critique": "critique", "event": "event"},
 }
 
 CALL_KIND_TEXT: dict[str, dict[str, str]] = {
@@ -102,6 +112,9 @@ def render(n: Notification, locale: str) -> str:
     for k, v in (n.data or {}).items():
         if k.endswith(f"_{lang}"):
             params[k[:-3]] = str(v)
+    if n.type == "report_new":
+        tt = (n.data or {}).get("target_type")
+        params["target"] = REPORT_TARGET_TEXT[lang].get(tt, tt or "")
     if n.type == "call_missed":
         params["call_kind"] = CALL_KIND_TEXT[lang].get((n.data or {}).get("kind"), CALL_KIND_TEXT[lang]["video"])
     try:
@@ -167,7 +180,7 @@ async def deliver(notification_ids: list[uuid.UUID]) -> None:
             if n.actor:
                 data["username"] = n.actor.username
             for k in ("community_slug", "contest_id", "comment_id", "conversation_id", "theme_id", "critique_id",
-                      "event_id", "plan_id", "group_id", "call_id", "kind"):
+                      "event_id", "plan_id", "group_id", "call_id", "kind", "report_id", "target_type"):
                 if k in (n.data or {}):
                     data[k] = str(n.data[k])
             if fcm is None:

@@ -110,6 +110,9 @@ function UserMenu({ size = 40, withName = false }: { size?: number; withName?: b
             {t("admin")}
           </Link>
         )}
+        <Link href="/support" className={item}>
+          {t("support")}
+        </Link>
         <Link href="/pro" className={clsx(item, "justify-between")}>
           Photomunity Pro {me.is_pro && <span className="text-xs font-bold text-accent-text">✓</span>}
         </Link>

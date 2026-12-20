@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,6 +10,7 @@ from app.core.database import get_db
 from app.core.errors import AppError
 from app.models import Comment, Message, Photo, Report, ReportReason, User
 from app.schemas import ReportIn, ReportOut, ResolveReportIn
+from app.services.notifications import deliver, notify
 from app.services.ratelimit import rate_limit
 
 router = APIRouter(tags=["moderation"])
@@ -21,18 +22,18 @@ async def require_admin(user: User = Depends(get_current_user)) -> User:
     return user
 
 
-@router.post("/reports", status_code=201, dependencies=[rate_limit("report", 20, 3600, by="user")])
-async def create_report(body: ReportIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    from app.models import Comment, Conversation, Message
+async def _check_target(db: AsyncSession, user: User, target_type: str, target_id: uuid.UUID):
+    """Şikâyet edilen hedef var mı ve kişi onu görebiliyor mu; değilse 404 (varlığı sızdırılmaz)."""
+    from app.models import ChatGroup, ChatGroupMember, Community, CommunityEvent, Conversation, Critique
 
-    model = {"photo": Photo, "user": User, "comment": Comment, "message": Message}[body.target_type]
-    target = await db.get(model, body.target_id)
+    model = {"photo": Photo, "user": User, "comment": Comment, "message": Message, "community": Community,
+             "group": ChatGroup, "critique": Critique, "event": CommunityEvent}[target_type]
+    target = await db.get(model, target_id)
     if not target:
         raise AppError(404, "not_found")
-    if body.target_type == "message":  # yalnız sohbetin tarafları / grubun aktif üyeleri ve başkasının mesajı
+    if target_type == "message":  # yalnız sohbetin tarafları / grubun aktif üyeleri ve başkasının mesajı
         if target.group_id is not None:
             from app.core.security import as_aware
-            from app.models import ChatGroupMember
 
             member = await db.get(ChatGroupMember, (target.group_id, user.id))
             if (not member or member.status != "active" or target.sender_id == user.id or target.system
@@ -42,11 +43,36 @@ async def create_report(body: ReportIn, user: User = Depends(get_current_user), 
             conv = await db.get(Conversation, target.conversation_id)
             if user.id not in (conv.user_low_id, conv.user_high_id) or target.sender_id == user.id:
                 raise AppError(404, "not_found")
+    elif target_type == "community":  # site yönetiminin gizlediği topluluk görünmez
+        if target.hidden:
+            raise AppError(404, "not_found")
+    elif target_type == "event":
+        community = await db.get(Community, target.community_id)
+        if not community or community.hidden:
+            raise AppError(404, "not_found")
+    elif target_type == "group":  # yalnız grubun üyeleri ve davetlileri grubu görür
+        member = await db.get(ChatGroupMember, (target.id, user.id))
+        if not member or member.status not in ("active", "invited"):
+            raise AppError(404, "not_found")
+    elif target_type == "critique":  # fotoğrafı görebilen, başkasının eleştirisini şikâyet eder
+        from app.api.v1.critiques import _photo
+
+        if target.user_id == user.id:
+            raise AppError(404, "not_found")
+        await _photo(db, target.photo_id, user)
+    return target
+
+
+@router.post("/reports", status_code=201, dependencies=[rate_limit("report", 20, 3600, by="user")])
+async def create_report(body: ReportIn, background: BackgroundTasks, user: User = Depends(get_current_user),
+                        db: AsyncSession = Depends(get_db)):
+    target = await _check_target(db, user, body.target_type, body.target_id)
     if await db.scalar(select(Report.id).where(Report.reporter_id == user.id, Report.target_type == body.target_type,
                                                Report.target_id == body.target_id)):
         raise AppError(409, "already_reported")
-    db.add(Report(reporter_id=user.id, target_type=body.target_type, target_id=body.target_id,
-                  reason=ReportReason(body.reason), note=body.note))
+    report = Report(reporter_id=user.id, target_type=body.target_type, target_id=body.target_id,
+                    reason=ReportReason(body.reason), note=body.note)
+    db.add(report)
     await db.flush()
 
     # Yeterince farklı kişi şikayet ettiyse fotoğraf yönetici incelemesine kadar gizlenir
@@ -55,8 +81,24 @@ async def create_report(body: ReportIn, user: User = Depends(get_current_user), 
             Report.target_type == "photo", Report.target_id == body.target_id, Report.status == "open"))
         if count >= get_settings().report_auto_hide_threshold:
             target.hidden = True
+    # Site yöneticilerine uygulama içi bildirim + push (e-posta özeti worker'da, en fazla 10 dakikada bir)
+    created = await notify_admins_new_report(db, report)
     await db.commit()
+    if created:
+        background.add_task(deliver, created)
     return {"status": "received"}
+
+
+async def notify_admins_new_report(db: AsyncSession, report: Report) -> list[uuid.UUID]:
+    admin_ids = list(await db.scalars(select(User.id).where(User.is_admin.is_(True), User.is_active.is_(True),
+                                                            User.id != report.reporter_id)))
+    ids = []
+    for admin_id in admin_ids:
+        n = await notify(db, user_id=admin_id, type="report_new",
+                         data={"report_id": str(report.id), "target_type": report.target_type})
+        if n is not None:
+            ids.append(n.id)
+    return ids
 
 
 @router.get("/admin/reports", response_model=list[ReportOut])

@@ -13,6 +13,7 @@ import { useMe } from "@/lib/hooks";
 import { relativeTime } from "@/lib/relative-time";
 import { CRITERIA, type Critique, type CritiqueList, type Criterion, type PhotoDetail } from "@/lib/types";
 import { HowItWorks } from "@/components/intro";
+import { ReportMenu } from "@/components/ReportDialog";
 
 /** Sahibin ayarı: eleştiriye açık + soru (yükleme ve düzenleme formlarında). */
 export function CritiqueFields({ requested, question, onChange }: { requested: boolean; question: string; onChange: (v: { requested: boolean; question: string }) => void }) {
@@ -169,6 +170,7 @@ function CritiqueItem({ c, photoId }: { c: Critique; photoId: string }) {
           <ThumbsUp className="h-4 w-4" fill={on ? "currentColor" : "none"} aria-hidden />
           {t("helpful", { count: c.helpful_count })}
         </button>
+        {me && !c.mine && <ReportMenu targetType="critique" targetId={c.id} size={36} />}
       </div>
       <div className="flex flex-col gap-1.5">
         {CRITERIA.map((k) => <Bar key={k} label={t(`criteria.${k}`)} value={c[k]} />)}

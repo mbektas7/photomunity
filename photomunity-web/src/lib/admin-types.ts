@@ -56,7 +56,7 @@ export type AdminStats = {
 };
 
 export type ReportGroup = {
-  target_type: "photo" | "user" | "comment" | "message";
+  target_type: "photo" | "user" | "comment" | "message" | "community" | "group" | "critique" | "event";
   target_id: string;
   status: "open" | "resolved";
   resolution: string | null;
@@ -64,14 +64,18 @@ export type ReportGroup = {
   reasons: string[];
   reports: { id: string; reason: string; note: string | null; created_at: string; reporter: UserCard | null }[];
   photo: AdminPhoto | null;
-  /** Yorum ve mesaj şikâyetlerinde içerik; sahibi (owner) yazandır */
+  /** Yorum, mesaj, topluluk, grup, eleştiri ve etkinlik şikâyetlerinde içerik; sahibi (owner) yazan / kuran kişidir */
   content: ReportContent | null;
   owner: AdminUserRow | null;
   owner_prior_reports: number;
 };
 
 export type ReportContent = {
+  /** Topluluk / grup adı, etkinlik başlığı */
+  title?: string | null;
   body: string | null;
+  /** Sitede açılacak yol (/c/…, /events/…, /p/…); grup sohbetlerinde yok */
+  link?: string | null;
   photo_id?: string | null;
   image_url?: string | null;
   gif_url?: string | null;

@@ -282,13 +282,16 @@ class Report(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     reporter_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    target_type: Mapped[str] = mapped_column(String(10))  # photo | user | comment | message
+    # photo | user | comment | message | community | group | critique | event
+    target_type: Mapped[str] = mapped_column(String(10))
     target_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
     reason: Mapped[ReportReason] = mapped_column(Enum(ReportReason, name="report_reason"))
     note: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(12), default="open", index=True)  # open | resolved
     resolution: Mapped[str | None] = mapped_column(String(20))
     created_at: Mapped[datetime] = _created()
+    # Destek adresine giden "yeni şikâyet" özet e-postasına girdiği an (en fazla 10 dakikada bir e-posta)
+    alert_emailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
 
 
 # =====================================================================  Faz 2: Topluluklar

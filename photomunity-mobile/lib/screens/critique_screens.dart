@@ -7,6 +7,7 @@ import '../core/l10n.dart';
 import '../core/models.dart';
 import '../core/theme.dart';
 import '../state/providers.dart';
+import '../widgets/chat_extras.dart' show ReportMenuButton;
 import '../widgets/common.dart';
 import '../widgets/design.dart';
 import 'feed_screen.dart' show loadMoreOnScroll;
@@ -353,6 +354,7 @@ class _CritiqueCard extends ConsumerWidget {
                   icon: Icon(LucideIcons.trash2, size: 17, color: p.inkMuted),
                   onPressed: () => _delete(context, ref),
                 ),
+              if (!c.mine) ReportMenuButton(type: 'critique', id: c.id, size: 18),
             ],
           ),
           const SizedBox(height: 6),

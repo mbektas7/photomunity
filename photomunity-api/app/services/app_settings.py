@@ -30,10 +30,12 @@ from app.core.config import get_settings
 
 log = logging.getLogger("photomunity.app_settings")
 
-Group = Literal["ai", "media", "email", "push", "payments", "security", "moderation"]
+Group = Literal["legal", "ai", "media", "email", "push", "payments", "security", "moderation"]
 Kind = Literal["string", "int", "float", "bool", "multiline", "choice"]
-GROUPS: tuple[str, ...] = ("ai", "media", "email", "push", "payments", "security", "moderation")
+GROUPS: tuple[str, ...] = ("legal", "ai", "media", "email", "push", "payments", "security", "moderation")
 REFRESH_SECONDS = 60
+# Basit ama sıkı e-posta biçimi (tek adres, boşluk/köşeli parantez yok)
+EMAIL_PATTERN = r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,}$"
 _HKDF_INFO = b"photomunity app_settings v1"
 
 
@@ -61,6 +63,23 @@ def _d(*args, **kw) -> SettingDef:
 
 
 REGISTRY: tuple[SettingDef, ...] = (
+    # ---- Yasal ve iletişim (gizli değil; GET /site-info ile herkese açık)
+    _d("legal_entity_name", "legal", "Şirket unvanı / ad soyad", "Company name / full name",
+       "Hizmeti sunan gerçek ya da tüzel kişi (KVKK'da veri sorumlusu). Gizlilik politikası ve kullanım koşullarında görünür.",
+       "The person or company operating the service (data controller). Shown in the privacy policy and terms.",
+       max_length=200),
+    _d("legal_address", "legal", "Açık adres", "Postal address",
+       "Yasal metinlerde görünen posta adresi. Birden çok satır yazılabilir.",
+       "Postal address shown in the legal texts. Multiple lines are allowed.",
+       kind="multiline", max_length=500),
+    _d("contact_email", "legal", "İletişim e-postası", "Contact email",
+       "Genel ve yasal talepler (KVKK/GDPR başvuruları) için. Gizlilik politikası ve koşullarda görünür.",
+       "For general and legal requests (privacy requests). Shown in the privacy policy and terms.",
+       max_length=254, pattern=EMAIL_PATTERN),
+    _d("support_email", "legal", "Destek e-postası", "Support email",
+       "Destek sayfasında ve e-postaların altında görünür; yeni şikâyet uyarıları da buraya gider. Boşsa iletişim e-postası kullanılır.",
+       "Shown on the support page and in email footers; new-report alerts go here too. Falls back to the contact email when empty.",
+       max_length=254, pattern=EMAIL_PATTERN),
     # ---- Yapay zekâ
     _d("anthropic_api_key", "ai", "Claude API anahtarı", "Claude API key",
        "platform.claude.com → API Keys. Fotoğraf etiketleri için; boşsa etiketleme kapalı.",
@@ -307,6 +326,8 @@ def normalize(d: SettingDef, value: Any) -> str:
         if not isinstance(key, ec.EllipticCurvePrivateKey):
             raise SettingError("invalid_pem")
         return pem.rstrip() + "\n"
+    if d.key == "legal_address":
+        return "\n".join(line.strip() for line in text.replace("\r\n", "\n").split("\n") if line.strip())
     return text
 
 

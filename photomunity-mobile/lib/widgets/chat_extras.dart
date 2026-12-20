@@ -42,6 +42,38 @@ Future<void> reportContent(
   }
 }
 
+/// "⋯" menüsünde tek "Şikâyet et" seçeneği (topluluk, grup, eleştiri, etkinlik).
+/// [type]: community | group | critique | event (ya da diğer şikâyet hedefleri).
+class ReportMenuButton extends ConsumerWidget {
+  const ReportMenuButton({super.key, required this.type, required this.id, this.icon = LucideIcons.ellipsisVertical, this.size});
+  final String type;
+  final String id;
+  final IconData icon;
+  final double? size;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = L10n.of(context);
+    return PopupMenuButton<String>(
+      tooltip: t('ui.more'),
+      icon: Icon(icon, size: size),
+      onSelected: (_) => reportContent(context, ref, type, id),
+      itemBuilder: (_) => [
+        PopupMenuItem(
+          value: 'report',
+          child: Row(
+            children: [
+              const Icon(LucideIcons.flag, size: 18),
+              const SizedBox(width: 10),
+              Text(t('report.button_$type')),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// Alıntılanan mesajın kısa metni.
 String quoteText(L10n t, MessageQuote q) => switch (q.kind) {
   'image' || 'photo' => q.preview ?? t('messages.photo'),

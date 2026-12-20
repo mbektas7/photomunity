@@ -185,6 +185,8 @@ export function NotificationSettingsForm() {
       </fieldset>
       <ul className="divide-y divide-line overflow-hidden rounded-card bg-surface">
         {PUSH_TYPES.map((type) => row(t(`push.${type}`), !!data.push[type], (v) => save.mutate({ push: { [type]: v } })))}
+        {/* Yalnız yöneticilerde: sunucu bu türü yalnız onlara döndürür */}
+        {"report_new" in data.push && row(t("push.report_new"), !!data.push.report_new, (v) => save.mutate({ push: { report_new: v } }))}
       </ul>
       <div>
         <h3 className="text-[15px] font-semibold">{t("email_title")}</h3>

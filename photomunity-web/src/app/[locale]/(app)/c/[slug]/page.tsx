@@ -10,6 +10,7 @@ import { Avatar } from "@/components/Avatar";
 import { CommunityLogo, ContestRow, MyPhotoPicker } from "@/components/community";
 import { EventsTab } from "@/components/events";
 import { PhotoPrint } from "@/components/PhotoPrint";
+import { ReportMenu } from "@/components/ReportDialog";
 import { Button, Notice, TextArea, TextField, buttonClass } from "@/components/ui";
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { ApiError, api, uploadToStorage } from "@/lib/api";
@@ -89,6 +90,7 @@ function CommunityView() {
             ) : c.my_role === "member" ? (
               <Button variant="secondary" busy={membership.isPending} onClick={() => membership.mutate(false)}>{t("leave")}</Button>
             ) : null}
+            {me && c.my_role !== "owner" && <ReportMenu targetType="community" targetId={c.id} />}
           </div>
         </div>
         {c.description && <p className="mt-6 max-w-[70ch] whitespace-pre-line leading-relaxed">{c.description}</p>}

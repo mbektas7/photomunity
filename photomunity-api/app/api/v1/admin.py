@@ -22,9 +22,9 @@ from app.core.security import as_aware, utcnow
 from app.models import (
     AdminAction, Announcement, AuthIdentity, Comment, Community, CommunityJoinRequest, CommunityMember, CommunityPost,
     CommunityRole, Contest, ContestEntry, ContestJudge, DeviceToken, Follow, JuryScore, Like, Notification, Photo,
-    Message, PhotoStatus, RefreshSession, Report, Subscription, User,
+    Message, PhotoStatus, RefreshSession, Report, Subscription, User, ChatGroup, CommunityEvent, Critique,
 )
-from app.schemas import ImageVariant, UserCard
+from app.schemas import ImageVariant, ReportTarget, UserCard
 from app.services import storage
 from app.services.contests import contest_status, entry_counts, validate_dates
 from app.services.push import VOIP_PLATFORM, user_sound, get_fcm
@@ -173,15 +173,46 @@ async def search(q: str = Query(min_length=2), _: User = Depends(require_admin),
 
 # ---------------------------------------------------------------- şikâyetler
 class ReportGroupResolve(BaseModel):
-    target_type: Literal["photo", "user", "comment", "message"]
+    target_type: ReportTarget
     target_id: uuid.UUID
     action: Literal["dismiss", "hide_photo", "disable_user", "remove_content"]
     note: str | None = Field(default=None, max_length=1000)
 
 
+async def _extra_targets(db: AsyncSession, keys: list[tuple[str, uuid.UUID]]) -> dict[uuid.UUID, dict]:
+    """community | group | critique | event hedefleri: {target_id: {type, author_id, content}}.
+    content.link panelden açılacak site yolu (grup sohbetleri yalnız üyelere açık olduğu için bağlantısızdır)."""
+    ids = {t: [k[1] for k in keys if k[0] == t] for t in ("community", "group", "critique", "event")}
+    out: dict[uuid.UUID, dict] = {}
+    if ids["community"]:
+        for c in await db.scalars(select(Community).where(Community.id.in_(ids["community"]))):
+            out[c.id] = {"type": "community", "author_id": c.owner_id, "content": {
+                "title": c.name, "body": c.description, "created_at": c.created_at, "removed": c.hidden,
+                "image_url": c.logo_url, "link": f"/c/{c.slug}"}}
+    if ids["group"]:
+        for g in await db.scalars(select(ChatGroup).where(ChatGroup.id.in_(ids["group"]))):
+            out[g.id] = {"type": "group", "author_id": g.created_by, "content": {
+                "title": g.name, "body": None, "created_at": g.created_at, "removed": False,
+                "image_url": storage.public_url(g.photo["key"]) if g.photo else None, "link": None}}
+    if ids["critique"]:
+        for c in await db.scalars(select(Critique).where(Critique.id.in_(ids["critique"]))):
+            body = "\n\n".join(x for x in (c.good, c.improve) if x) or None
+            out[c.id] = {"type": "critique", "author_id": c.user_id, "content": {
+                "title": None, "body": body, "created_at": c.created_at, "removed": False, "photo_id": c.photo_id,
+                "link": f"/p/{c.photo_id}"}}
+    if ids["event"]:
+        rows = (await db.execute(select(CommunityEvent, Community.slug).join(Community, Community.id == CommunityEvent.community_id)
+                                 .where(CommunityEvent.id.in_(ids["event"])))).all()
+        for e, _slug in rows:
+            out[e.id] = {"type": "event", "author_id": e.created_by, "content": {
+                "title": e.title, "body": e.description, "created_at": e.created_at, "removed": e.cancelled_at is not None,
+                "link": f"/events/{e.id}"}}
+    return out
+
+
 @router.get("/report-groups")
 async def report_groups(status: Literal["open", "resolved", "all"] = "open",
-                        target_type: Literal["photo", "user", "comment", "message"] | None = None,
+                        target_type: ReportTarget | None = None,
                         reason: str | None = None, _: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     q = select(Report).order_by(Report.created_at.asc())
     if status != "all":
@@ -205,7 +236,10 @@ async def report_groups(status: Literal["open", "resolved", "all"] = "open",
     comments = {c.id: c for c in await db.scalars(select(Comment).where(Comment.id.in_(comment_ids)))} if comment_ids else {}
     message_ids = [k[1] for k in keys if k[0] == "message"]
     messages = {m.id: m for m in await db.scalars(select(Message).where(Message.id.in_(message_ids)))} if message_ids else {}
-    authors = {**{c.id: c.user_id for c in comments.values()}, **{m.id: m.sender_id for m in messages.values()}}
+    # Topluluk, grup, eleştiri ve etkinlik şikâyetleri: adı/metni, bağlantısı ve sorumlusu (sahip / kuran / yazar)
+    extra = await _extra_targets(db, keys)
+    authors = {**{c.id: c.user_id for c in comments.values()}, **{m.id: m.sender_id for m in messages.values()},
+               **{tid: x["author_id"] for tid, x in extra.items() if x["author_id"]}}
     user_ids = ([k[1] for k in keys if k[0] == "user"] + [p.user_id for p in photos.values()] + list(authors.values()))
     users = {u.id: u for u in await db.scalars(select(User).where(User.id.in_(user_ids)))} if user_ids else {}
     owners = {r.id: r for r in await _user_rows(db, list(users.values()))}
@@ -237,6 +271,8 @@ async def report_groups(status: Literal["open", "resolved", "all"] = "open",
             content = {"body": mm.body, "created_at": mm.created_at, "removed": not (mm.body or mm.image or mm.gif or mm.photo_id or mm.latitude is not None),
                        "image_url": storage.public_url(mm.image["key"]) if mm.image else None,
                        "gif_url": mm.gif["url"] if mm.gif else None}
+        elif k[1] in extra and k[0] == extra[k[1]]["type"]:
+            content = extra[k[1]]["content"]
         out.append({
             "target_type": k[0], "target_id": k[1],
             "status": "open" if any(r.status == "open" for r in rs) else "resolved",
@@ -263,10 +299,29 @@ async def resolve_group(body: ReportGroupResolve, admin: User = Depends(require_
     photo = await db.get(Photo, body.target_id) if body.target_type == "photo" else None
     comment = await db.get(Comment, body.target_id) if body.target_type == "comment" else None
     message = await db.get(Message, body.target_id) if body.target_type == "message" else None
-    author_id = comment.user_id if comment else message.sender_id if message else None
+    community = await db.get(Community, body.target_id) if body.target_type == "community" else None
+    group = await db.get(ChatGroup, body.target_id) if body.target_type == "group" else None
+    critique = await db.get(Critique, body.target_id) if body.target_type == "critique" else None
+    event = await db.get(CommunityEvent, body.target_id) if body.target_type == "event" else None
+    author_id = (comment.user_id if comment else message.sender_id if message else community.owner_id if community
+                 else group.created_by if group else critique.user_id if critique else event.created_by if event else None)
     label = (photo.title or str(photo.id)) if photo else (comment.body[:60] if comment else (message.body or "")[:60] or None if message else None)
+    if community or group or event:
+        label = (community.name if community else group.name if group else event.title)[:60]
+    elif critique:
+        label = ((critique.good or critique.improve or "")[:60]) or None
+    if body.target_type in ("community", "group", "critique", "event") and author_id is None and body.action == "disable_user":
+        raise AppError(422, "no_author")
     if body.action == "remove_content":
-        if comment:
+        if community:
+            community.hidden = True  # geri alınabilir: Yönetim → Topluluklar
+        elif critique:
+            await db.delete(critique)
+        elif event:
+            await db.delete(event)
+        elif group:
+            raise AppError(422, "cannot_remove")  # grup sohbeti silinmez; kuran kişi devre dışı bırakılabilir
+        elif comment:
             comment.deleted_at = utcnow()
         elif message:
             if message.image:
@@ -284,7 +339,7 @@ async def resolve_group(body: ReportGroupResolve, admin: User = Depends(require_
             label = label or f"@{target.username}"
     elif body.action == "dismiss" and photo:
         photo.hidden = False  # otomatik gizlenmiş fotoğraf geri açılır
-    if label is None and body.target_type in ("user", "comment", "message"):
+    if label is None and body.target_type in ("user", "comment", "message", "critique"):
         u = await db.get(User, author_id or body.target_id)
         label = f"@{u.username}" if u else None
     for r in reports:

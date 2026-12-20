@@ -95,7 +95,7 @@ class _Tile extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     return InkWell(
-      onTap: () => context.push(n.route),
+      onTap: () => openNotificationRoute(context, n.route),
       child: Container(
         color: n.read ? null : p.accent.withValues(alpha: 0.06),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -117,6 +117,7 @@ class _Tile extends StatelessWidget {
                       'plan_weather' => LucideIcons.cloudRain,
                       'plan_join' => LucideIcons.userPlus,
                       'call_missed' => LucideIcons.phoneMissed,
+                      'report_new' => LucideIcons.flag,
                       _ => LucideIcons.image,
                     }, size: 19, color: p.surface),
                   ),
@@ -141,7 +142,7 @@ class _Tile extends StatelessWidget {
                   minimumSize: const Size(0, 36),
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                 ),
-                onPressed: () => context.push(n.route),
+                onPressed: () => openNotificationRoute(context, n.route),
                 child: Text(L10n.of(context)('messages.view')),
               ),
             ],

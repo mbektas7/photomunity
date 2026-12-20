@@ -1,7 +1,8 @@
 // Gizlilik politikası ve kullanım koşulları metinleri (TR/EN).
 // TASLAK: yayından önce bir hukukçu tarafından gözden geçirilmeli (KVKK / GDPR, tüketici mevzuatı).
-// Şirket unvanı, adresi ve iletişim e-postası uydurulmaz: aşağıdaki LEGAL_OWNER bloğundan veya ortam
-// değişkenlerinden gelir. İkisi de boşsa metinde köşeli parantezli yer tutucu, sayfada kırmızı uyarı görünür.
+// Şirket unvanı, adresi ve iletişim e-postası uydurulmaz: önce yönetim panelinden (Entegrasyonlar → Yasal ve
+// iletişim, GET /site-info; sayfa her istekte en fazla 5 dk eski değeri kullanır), yoksa ortam değişkenlerinden
+// ya da aşağıdaki LEGAL_OWNER bloğundan gelir. Hiçbiri yoksa metinde yer tutucu, sayfada kırmızı uyarı görünür.
 
 export type LegalDoc = "privacy" | "terms";
 type Section = { h: string; p: string[] };
@@ -21,9 +22,37 @@ export const LEGAL_OWNER = {
   email: "", // ör. gizlilik ve destek talepleri için e-posta adresi
 };
 
-export const legalEntity = process.env.NEXT_PUBLIC_LEGAL_ENTITY || LEGAL_OWNER.entity;
-export const legalAddress = process.env.NEXT_PUBLIC_LEGAL_ADDRESS || LEGAL_OWNER.address;
-export const contactEmail = process.env.NEXT_PUBLIC_CONTACT_EMAIL || LEGAL_OWNER.email;
+/** Yasal metinlerde kullanılan sahip bilgileri. Öncelik: yönetim paneli (GET /site-info) → ortam değişkeni → LEGAL_OWNER. */
+export type LegalOwner = { entity: string; address: string; email: string; supportEmail: string };
+
+/** GET /site-info yanıtı (yönetim paneli → Entegrasyonlar → Yasal ve iletişim). */
+export type SiteInfo = {
+  legal_entity: string | null;
+  legal_address: string | null;
+  contact_email: string | null;
+  support_email: string | null;
+};
+
+export const envLegalOwner: LegalOwner = {
+  entity: process.env.NEXT_PUBLIC_LEGAL_ENTITY || LEGAL_OWNER.entity,
+  address: process.env.NEXT_PUBLIC_LEGAL_ADDRESS || LEGAL_OWNER.address,
+  email: process.env.NEXT_PUBLIC_CONTACT_EMAIL || LEGAL_OWNER.email,
+  supportEmail: process.env.NEXT_PUBLIC_CONTACT_EMAIL || LEGAL_OWNER.email,
+};
+
+/** Panel değerleri ortam değişkeni / LEGAL_OWNER değerlerinin önüne geçer; boş alan geri düşer. */
+export function mergeLegalOwner(info: SiteInfo | null | undefined): LegalOwner {
+  const email = info?.contact_email || envLegalOwner.email;
+  return {
+    entity: info?.legal_entity || envLegalOwner.entity,
+    address: info?.legal_address || envLegalOwner.address,
+    email,
+    supportEmail: info?.support_email || email || envLegalOwner.supportEmail,
+  };
+}
+
+/** Unvan, adres veya iletişim e-postası eksikse yasal metin yayına hazır değildir. */
+export const legalIncomplete = (o: LegalOwner) => !o.entity || !o.address || !o.email;
 
 /** Doldurulmamış alanlar için açıkça işaretli yer tutucu (uydurma bilgi yerine). */
 const ph = (tr: boolean, what: "entity" | "address" | "email") =>
@@ -31,19 +60,17 @@ const ph = (tr: boolean, what: "entity" | "address" | "email") =>
     ? { entity: "[ŞİRKET UNVANI — doldurulmalı]", address: "[ADRES — doldurulmalı]", email: "[İLETİŞİM E-POSTASI — doldurulmalı]" }[what]
     : { entity: "[COMPANY NAME — to be filled in]", address: "[ADDRESS — to be filled in]", email: "[CONTACT EMAIL — to be filled in]" }[what];
 
-const entity = (tr: boolean) => legalEntity || ph(tr, "entity");
-const address = (tr: boolean) => legalAddress || ph(tr, "address");
-const email = (tr: boolean) => contactEmail || ph(tr, "email");
-
-const who = (tr: boolean) =>
-  tr
-    ? `Photomunity hizmeti ${entity(true)} (adres: ${address(true)}) tarafından sunulur. KVKK ve GDPR bakımından veri sorumlusu bu kuruluştur.`
-    : `Photomunity is operated by ${entity(false)} (address: ${address(false)}), which is the data controller under the KVKK and the GDPR.`;
-
-const contact = (tr: boolean) => (tr ? `Sorular ve talepler için: ${email(true)}` : `Questions and requests: ${email(false)}`);
-
-export function legalDoc(doc: LegalDoc, locale: string): Doc {
+export function legalDoc(doc: LegalDoc, locale: string, owner: LegalOwner = envLegalOwner): Doc {
   const tr = locale === "tr";
+  // Adres panelde birden çok satır girilebilir; metin içinde virgülle birleşir
+  const entity = (tr: boolean) => owner.entity || ph(tr, "entity");
+  const address = (tr: boolean) => owner.address.split("\n").map((l) => l.trim()).filter(Boolean).join(", ") || ph(tr, "address");
+  const email = (tr: boolean) => owner.email || ph(tr, "email");
+  const who = (tr: boolean) =>
+    tr
+      ? `Photomunity hizmeti ${entity(true)} (adres: ${address(true)}) tarafından sunulur. KVKK ve GDPR bakımından veri sorumlusu bu kuruluştur.`
+      : `Photomunity is operated by ${entity(false)} (address: ${address(false)}), which is the data controller under the KVKK and the GDPR.`;
+  const contact = (tr: boolean) => (tr ? `Sorular ve talepler için: ${email(true)}` : `Questions and requests: ${email(false)}`);
   if (doc === "privacy") {
     return tr
       ? {

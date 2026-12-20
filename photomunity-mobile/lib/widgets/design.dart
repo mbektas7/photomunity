@@ -1151,13 +1151,33 @@ String arRoute(double? lat, double? lng) => lat != null && lng != null
     ? '/planner/ar?lat=$lat&lng=$lng&date=${DateTime.now().millisecondsSinceEpoch}'
     : '/planner/ar';
 
+// ---------------------------------------------------------------- Web rotaları
+
+/// [routeFor]'un "web:" önekli rotasını photomunity.com/{dil}/… adresinde harici tarayıcıda açar.
+/// Önek yoksa false döner (çağıran uygulama içi rotaya gider).
+bool openWebRoute(String route, String languageCode) {
+  if (!route.startsWith(webRoutePrefix)) return false;
+  launchUrl(
+    Uri.parse('${AppConfig.webUrl}/$languageCode${route.substring(webRoutePrefix.length)}'),
+    mode: LaunchMode.externalApplication,
+  );
+  return true;
+}
+
+/// Bildirim rotasını açar: web rotası tarayıcıda, diğerleri uygulama içinde.
+void openNotificationRoute(BuildContext context, String route) {
+  if (!openWebRoute(route, L10n.of(context).locale.languageCode)) context.push(route);
+}
+
 // ---------------------------------------------------------------- Yasal bağlantılar
 
 /// Kullanım koşulları ve gizlilik politikası (web sayfaları, uygulama içi tarayıcıda).
 /// Mağazalar abonelik ve kayıt ekranlarında bu bağlantıları zorunlu tutar.
+/// [support]: ayarlarda "Yardım ve destek" (photomunity.com/{dil}/support) bağlantısı da gösterilir.
 class LegalLinks extends StatelessWidget {
-  const LegalLinks({super.key, this.alignment = WrapAlignment.start});
+  const LegalLinks({super.key, this.alignment = WrapAlignment.start, this.support = false});
   final WrapAlignment alignment;
+  final bool support;
 
   @override
   Widget build(BuildContext context) {
@@ -1179,6 +1199,10 @@ class LegalLinks extends StatelessWidget {
       alignment: alignment,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
+        if (support) ...[
+          link('legal.support', '/support'),
+          Text('·', style: font(13, color: p.inkMuted)),
+        ],
         link('legal.terms', '/terms'),
         Text('·', style: font(13, color: p.inkMuted)),
         link('legal.privacy', '/privacy'),

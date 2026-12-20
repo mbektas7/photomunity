@@ -13,6 +13,7 @@ import '../core/models.dart';
 import '../core/sky.dart';
 import '../core/theme.dart';
 import '../state/providers.dart';
+import '../widgets/chat_extras.dart' show ReportMenuButton;
 import '../widgets/common.dart';
 import '../widgets/design.dart';
 import '../widgets/place_picker.dart';
@@ -287,6 +288,8 @@ class _EventScreenState extends ConsumerState<EventScreen> {
                 PopupMenuItem(value: 'cancel', child: Text(t('event.cancel_title'), style: TextStyle(color: context.palette.danger))),
               ],
             ),
+          if (e != null && !e.canManage && e.createdBy?.id != ref.watch(authProvider).asData?.value?.id)
+            ReportMenuButton(type: 'event', id: e.id),
         ],
       ),
       body: e != null

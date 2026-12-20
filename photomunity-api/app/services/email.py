@@ -103,6 +103,21 @@ DIGEST_TEXT = {
 }
 
 
+SUPPORT_LINE = {"tr": "Yardım mı lazım? Bize yaz: {email}", "en": "Need help? Write to us: {email}"}
+
+
+def support_footer(locale: str) -> str:
+    """Panelde destek (ya da iletişim) e-postası girilmişse e-postanın altına eklenen satır; yoksa boş."""
+    address = get_settings().effective_support_email
+    if not address:
+        return ""
+    lang = "tr" if locale == "tr" else "en"
+    e = html.escape(address)
+    link = f'<a href="mailto:{e}" style="color:#888">{e}</a>'
+    return (f'<p style="font-size:12px;color:#888;margin-top:32px;border-top:1px solid #eee;padding-top:16px">'
+            f'{SUPPORT_LINE[lang].format(email=link)}</p>')
+
+
 def render_weekly_digest(locale: str, p: dict, unsubscribe_link: str | None) -> tuple[str, str]:
     """p: services.digest.build_digest çıktısı (URL'ler ve metinler hazır)."""
     lang = "tr" if locale == "tr" else "en"
@@ -147,6 +162,8 @@ def render_weekly_digest(locale: str, p: dict, unsubscribe_link: str | None) -> 
     footer = e(t["footer"])
     if unsubscribe_link:
         footer += f' <a href="{e(unsubscribe_link)}" style="color:#888">{t["unsubscribe"]}</a>'
+    if address := get_settings().effective_support_email:
+        footer += "<br>" + SUPPORT_LINE[lang].format(email=f'<a href="mailto:{e(address)}" style="color:#888">{e(address)}</a>')
     parts.append(f'<p style="font-size:12px;color:#888;margin-top:32px;border-top:1px solid #eee;padding-top:16px">{footer}</p>')
     subject = t["subject"]
     page = (
@@ -162,6 +179,10 @@ def render(template: str, locale: str, link: str | None = None, code: str | None
            params: dict | None = None) -> tuple[str, str]:
     if template == "weekly_digest":
         return render_weekly_digest(locale, params or {}, link)
+    if template == "report_alert":
+        from app.services.report_alerts import render_report_alert
+
+        return render_report_alert(locale, (params or {}).get("reports") or [], link or "")
     subject, body, cta = TEMPLATES[template].get(locale, TEMPLATES[template]["en"])
     if code is not None:
         subject, body = subject.format(code=html.escape(code)), body.format(code=html.escape(code))
@@ -181,7 +202,7 @@ def render(template: str, locale: str, link: str | None = None, code: str | None
         'padding:32px;color:#111">'
         '<p style="font-size:20px;font-weight:700;letter-spacing:-0.02em">Photomunity</p>'
         f'<h1 style="font-size:24px;letter-spacing:-0.02em">{html.escape(subject)}</h1>'
-        f'<p style="font-size:16px;line-height:1.5;color:#444">{body}</p>{button}</div>'
+        f'<p style="font-size:16px;line-height:1.5;color:#444">{body}</p>{button}{support_footer(locale)}</div>'
     )
     return subject, page
 

@@ -736,7 +736,7 @@ class _AccountSectionState extends ConsumerState<_AccountSection> {
           ),
         ),
         const SizedBox(height: 20),
-        const LegalLinks(),
+        const LegalLinks(support: true),
       ],
     );
   }
@@ -765,10 +765,11 @@ const _pushTypes = [
   'group_invite',
   'new_group_message',
   'call_missed',
+  'report_new', // yalnız yöneticilerde (sunucu yalnız onlara döndürür)
 ];
 
 /// Sunucu ayarlarında olmadan gösterilmeyen (yeni) türler.
-const _newPushTypes = {'plan_join', 'contest_updated', 'group_invite', 'new_group_message', 'call_missed'};
+const _newPushTypes = {'plan_join', 'contest_updated', 'group_invite', 'new_group_message', 'call_missed', 'report_new'};
 
 /// Gizlilik: beni kimler arayabilir (PATCH /me {call_permission}).
 class _PrivacySection extends ConsumerStatefulWidget {
