@@ -67,3 +67,8 @@ def contains_profanity(text: str | None) -> bool:
         if _FOLDED_RE.fullmatch(f):
             return True
     return False
+
+
+def any_profanity(*texts: str | None) -> bool:
+    """Birden çok alanı (başlık, açıklama, etiketler…) tek seferde denetler."""
+    return any(contains_profanity(t) for t in texts if t)

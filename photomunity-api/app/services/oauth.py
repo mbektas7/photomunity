@@ -23,6 +23,7 @@ class OAuthProfile:
     email: str | None
     email_verified: bool
     name: str | None
+    audience: str | None = None  # token'ın verildiği client id (Apple: bundle id ya da Services ID)
 
 
 def verify_id_token(provider: str, token: str) -> OAuthProfile:
@@ -47,4 +48,5 @@ def verify_id_token(provider: str, token: str) -> OAuthProfile:
         email=claims.get("email"),
         email_verified=verified is True or str(verified).lower() == "true",
         name=claims.get("name"),
+        audience=claims["aud"] if isinstance(claims.get("aud"), str) else None,
     )

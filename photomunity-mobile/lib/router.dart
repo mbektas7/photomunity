@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 
+import 'core/config.dart';
 import 'widgets/design.dart';
 import 'widgets/intro.dart';
 import 'screens/auth_screens.dart';
@@ -333,6 +334,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/pro',
         parentNavigatorKey: _rootKey,
+        // Pro kapalı sürümde (ilk App Store sürümü) bağlantılar satın alma ekranına değil ayarlara gider
+        redirect: (_, _) => AppConfig.proEnabled ? null : '/settings',
         builder: (_, _) => const ProScreen(),
       ),
       GoRoute(

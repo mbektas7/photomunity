@@ -9,6 +9,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/api_client.dart';
+import '../core/config.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
 import '../core/theme.dart';
@@ -16,6 +17,7 @@ import '../state/call_controller.dart';
 import '../state/providers.dart';
 import '../widgets/ad_widgets.dart';
 import '../widgets/common.dart';
+import '../widgets/design.dart';
 import '../widgets/license.dart';
 
 const specialtyKeys = [
@@ -86,7 +88,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   const _VerifyBanner(),
                   const SizedBox(height: 12),
                 ],
-                Material(
+                if (AppConfig.proEnabled) Material(
                   color: context.palette.surface,
                   child: ListTile(
                     onTap: () => context.push('/pro'),
@@ -733,6 +735,8 @@ class _AccountSectionState extends ConsumerState<_AccountSection> {
             ],
           ),
         ),
+        const SizedBox(height: 20),
+        const LegalLinks(),
       ],
     );
   }

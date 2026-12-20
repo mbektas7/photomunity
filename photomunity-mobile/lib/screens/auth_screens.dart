@@ -343,8 +343,11 @@ class _SwitchLink extends StatelessWidget {
 }
 
 class SocialButtons extends ConsumerStatefulWidget {
-  const SocialButtons({super.key, required this.onError});
+  const SocialButtons({super.key, required this.onError, this.canProceed});
   final void Function(String) onError;
+
+  /// Kayıt ekranında koşullar onaylanmadan sosyal girişle hesap açılmasın diye (App Store 1.2).
+  final bool Function()? canProceed;
 
   @override
   ConsumerState<SocialButtons> createState() => _SocialButtonsState();
@@ -358,6 +361,7 @@ class _SocialButtonsState extends ConsumerState<SocialButtons> {
   bool get _appleEnabled => Platform.isIOS;
 
   Future<void> _run(Future<bool> Function() signIn) async {
+    if (widget.canProceed != null && !widget.canProceed!()) return;
     final failed = L10n.of(context)('auth.social_failed');
     setState(() => _busy = true);
     try {
@@ -392,7 +396,13 @@ class _SocialButtonsState extends ConsumerState<SocialButtons> {
     );
     if (c.identityToken == null) throw ApiException(0, 'social', '');
     final name = [c.givenName, c.familyName].whereType<String>().join(' ').trim();
-    return ref.read(authProvider.notifier).oauth('apple', c.identityToken!, displayName: name.isEmpty ? null : name);
+    // authorizationCode: sunucu Apple'dan yenileme belirteci alır; hesap silinince Apple erişimi iptal edilir (5.1.1(v)).
+    return ref.read(authProvider.notifier).oauth(
+      'apple',
+      c.identityToken!,
+      displayName: name.isEmpty ? null : name,
+      authorizationCode: c.authorizationCode,
+    );
   }
 
   @override
@@ -441,6 +451,11 @@ class _SocialButtonsState extends ConsumerState<SocialButtons> {
               child: label(Text('G', style: font(19, weight: 700, color: p.ink)), t('auth.continue_google')),
             ),
           ),
+        if (widget.canProceed == null) ...[
+          const SizedBox(height: Space.s3),
+          Text(t('auth.terms_social'), style: font(12.5, height: 1.4, color: p.inkMuted)),
+          const LegalLinks(),
+        ],
         Padding(
           padding: const EdgeInsets.symmetric(vertical: Space.s5),
           child: Row(
@@ -562,7 +577,15 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   bool _busy = false;
+  bool _agreed = false;
   ApiException? _error;
+
+  /// Koşullar onaylanmadıysa uyarır (App Store 1.2: kullanıcı EULA'yı kabul etmeden içerik paylaşamaz).
+  bool _checkAgreed() {
+    if (_agreed) return true;
+    setState(() => _error = ApiException(0, 'terms_required', L10n.of(context)('auth.terms_required')));
+    return false;
+  }
 
   @override
   void dispose() {
@@ -574,6 +597,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
 
   Future<void> _submit() async {
     if (!_form.currentState!.validate()) return;
+    if (!_checkAgreed()) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -605,7 +629,18 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       lead: t('auth.register_lead'),
       footer: _SwitchLink(prompt: t('auth.have_account'), action: t('welcome.login'), to: '/login'),
       children: [
-        SocialButtons(onError: (m) => setState(() => _error = ApiException(0, 'social', m))),
+        _TermsCheckbox(
+          value: _agreed,
+          onChanged: (v) => setState(() {
+            _agreed = v;
+            if (v && _error?.code == 'terms_required') _error = null;
+          }),
+        ),
+        const SizedBox(height: Space.s3),
+        SocialButtons(
+          onError: (m) => setState(() => _error = ApiException(0, 'social', m)),
+          canProceed: _checkAgreed,
+        ),
         Form(
           key: _form,
           child: AutofillGroup(
@@ -663,13 +698,48 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                 const SizedBox(height: 20),
                 if (general != null) ...[Notice(general, tone: NoticeTone.error), const SizedBox(height: Space.s3)],
                 LargeButton(label: t('auth.register_submit'), busy: _busy, onPressed: _submit),
-                const SizedBox(height: Space.s3),
-                Text(t('auth.terms'), style: Theme.of(context).textTheme.bodySmall),
-                const LegalLinks(),
               ],
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// Kayıtta zorunlu onay: kullanım koşulları (EULA, sıfır tolerans) ve gizlilik politikası.
+class _TermsCheckbox extends StatelessWidget {
+  const _TermsCheckbox({required this.value, required this.onChanged});
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = L10n.of(context);
+    final p = context.palette;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          checked: value,
+          child: InkWell(
+            onTap: () => onChanged(!value),
+            borderRadius: BorderRadius.circular(Radii.box),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Checkbox(value: value, onChanged: (v) => onChanged(v ?? false)),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(t('auth.terms_agree'), style: font(13, height: 1.4, color: p.ink)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const Padding(padding: EdgeInsets.only(left: 40), child: LegalLinks()),
       ],
     );
   }

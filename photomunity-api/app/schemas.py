@@ -47,6 +47,8 @@ class OAuthIn(BaseModel):
     display_name: str | None = Field(default=None, max_length=80)
     username: str | None = None
     locale: Locale = "tr"
+    # Apple: yalnızca iOS istemcisi gönderir; sunucu yenileme belirtecine çevirip hesap silinince iptal eder
+    authorization_code: str | None = Field(default=None, max_length=2000)
 
 
 class RefreshIn(BaseModel):

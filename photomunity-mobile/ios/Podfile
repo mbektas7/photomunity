@@ -44,6 +44,10 @@ post_install do |installer|
       config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] ||= ['$(inherited)']
       config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] << 'PERMISSION_CAMERA=1'
       config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] << 'PERMISSION_MICROPHONE=1'
+      # Reklam açıldığında (ADS_ENABLED=true) izleme izni için açın + Info.plist'e NSUserTrackingUsageDescription ekleyin:
+      # config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] << 'PERMISSION_APP_TRACKING_TRANSPARENCY=1'
+      # Konum yalnızca "kullanırken" istenir; "her zaman" API'si derlenmesin (Info.plist'te Always anahtarı gerekmez)
+      config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] << 'BYPASS_PERMISSION_LOCATION_ALWAYS=1' if target.name == 'geolocator_apple'
     end
   end
 end

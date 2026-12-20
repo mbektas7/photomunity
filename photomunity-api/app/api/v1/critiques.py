@@ -14,6 +14,7 @@ from app.core.errors import AppError
 from app.models import Critique, CritiqueHelpful, Photo, PhotoStatus, User
 from app.schemas import CritiqueAverages, CritiqueIn, CritiqueList, CritiqueOut, PhotoPage, UserCard
 from app.services.notifications import deliver, notify
+from app.services.profanity import any_profanity
 from app.services.ratelimit import rate_limit
 
 router = APIRouter(tags=["critiques"])
@@ -93,6 +94,8 @@ async def upsert_critique(photo_id: uuid.UUID, body: CritiqueIn, background: Bac
     reason = await _can_critique(db, photo, user)
     if reason:
         raise AppError(409 if reason == "critique_not_requested" else 403, reason)
+    if any_profanity(body.good, body.improve):
+        raise AppError(422, "critique_profanity")
     c = await db.scalar(select(Critique).where(Critique.photo_id == photo.id, Critique.user_id == user.id))
     fields = {**{k: getattr(body, k) for k in CRITERIA},
               "good": (body.good or "").strip() or None, "improve": (body.improve or "").strip() or None}

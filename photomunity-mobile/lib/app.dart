@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/config.dart';
 import 'core/l10n.dart';
 import 'core/theme.dart';
 import 'router.dart';
@@ -18,10 +19,12 @@ class PhotomunityApp extends ConsumerWidget {
     ref.watch(
       realtimeProvider,
     ); // oturum açıkken WebSocket bağlantısını canlı tutar
-    ref.watch(purchasesProvider); // RevenueCat kullanıcısını oturumla eşler
+    // RevenueCat kullanıcısını oturumla eşler (Pro kapalıyken RevenueCat hiç başlatılmaz)
+    if (AppConfig.proEnabled) ref.watch(purchasesProvider);
     ref.listen(authProvider, (_, next) {
       final me = next.asData?.value;
-      if (me != null && !me.isPro) {
+      // Reklam kapalıyken AdMob, izin formu ve izleme izni (ATT) hiç başlatılmaz
+      if (AppConfig.adsEnabled && me != null && !me.isPro) {
         ref
             .read(adsProvider)
             .start(); // izin formu + AdMob, yalnızca reklam görecekler için

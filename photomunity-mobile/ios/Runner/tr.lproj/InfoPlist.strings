@@ -1,0 +1,8 @@
+/* İzin açıklamaları (Türkçe). Info.plist'teki değerlerle aynı tutulmalı. */
+"CFBundleDisplayName" = "Photomunity";
+"NSPhotoLibraryUsageDescription" = "Paylaşmak istediğin fotoğrafı, profil ve kapak görselini kitaplığından seçebilmen için.";
+"NSLocationWhenInUseUsageDescription" = "İstersen fotoğrafına ve profiline konum ekleyebilmen, mesajda konum paylaşabilmen ve gökyüzü araçlarında (gün doğumu, Samanyolu, Ay) bulunduğun yere göre hesap yapabilmek için. Konum yalnızca uygulamayı kullanırken alınır.";
+"NSCameraUsageDescription" = "Mesajda fotoğraf çekip gönderebilmen, görüntülü aramalarda görüntünü paylaşabilmen ve gökyüzü planlayıcıda Samanyolu ile Ay'ın yolunu kamera görüntüsü üzerinde gösterebilmek için.";
+"NSMicrophoneUsageDescription" = "Sesli ve görüntülü aramalarda sesinin karşı tarafa iletilebilmesi için. Aramalar kaydedilmez.";
+"NSPhotoLibraryAddUsageDescription" = "Paylaşım kartlarını ve görselleri fotoğraf kitaplığına kaydedebilmen için.";
+"NSUserTrackingUsageDescription" = "Sana daha ilgili reklamlar gösterebilmek için. İzin vermezsen reklamlar yine gösterilir ama kişiselleştirilmez.";

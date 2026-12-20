@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
+import '../core/config.dart';
 import '../core/l10n.dart';
 import '../core/theme.dart';
 import '../state/providers.dart';
@@ -48,7 +49,9 @@ class _InlineAdState extends ConsumerState<InlineAd> {
   Widget build(BuildContext context) {
     final me = ref.watch(authProvider).asData?.value;
     final ads = ref.watch(adsProvider);
-    if (me?.isPro ?? false) return const SizedBox.shrink();
+    if (!AppConfig.adsEnabled || (me?.isPro ?? false)) {
+      return const SizedBox.shrink();
+    }
     return ValueListenableBuilder<bool>(
       valueListenable: ads.ready,
       builder: (context, ready, _) {
@@ -69,13 +72,14 @@ class _InlineAdState extends ConsumerState<InlineAd> {
                 children: [
                   Text(t('ads.label'), style: font(11, color: p.inkMuted)),
                   const Spacer(),
-                  GestureDetector(
-                    onTap: () => context.push('/pro'),
-                    child: Text(
-                      t('ads.remove'),
-                      style: font(11, weight: 600, color: p.inkMuted),
+                  if (AppConfig.proEnabled)
+                    GestureDetector(
+                      onTap: () => context.push('/pro'),
+                      child: Text(
+                        t('ads.remove'),
+                        style: font(11, weight: 600, color: p.inkMuted),
+                      ),
                     ),
-                  ),
                 ],
               ),
               const SizedBox(height: 8),

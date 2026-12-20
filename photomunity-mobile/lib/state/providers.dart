@@ -111,10 +111,11 @@ class AuthController extends AsyncNotifier<Me?> {
     return true;
   }
 
-  Future<bool> oauth(String provider, String idToken, {String? displayName}) =>
+  Future<bool> oauth(String provider, String idToken, {String? displayName, String? authorizationCode}) =>
       _signIn('/auth/oauth/$provider', {
         'id_token': idToken,
         'display_name': ?displayName,
+        'authorization_code': ?authorizationCode,
         'locale': _deviceLocale,
       });
 

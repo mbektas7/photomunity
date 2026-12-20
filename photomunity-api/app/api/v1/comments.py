@@ -14,6 +14,7 @@ from app.core.security import utcnow
 from app.models import Block, Comment, Photo, PhotoStatus, User
 from app.schemas import CommentIn, CommentOut, CommentPage, CommentQuote, UserCard
 from app.services.notifications import deliver, notify
+from app.services.profanity import any_profanity
 from app.services.ratelimit import rate_limit
 
 router = APIRouter(tags=["comments"])
@@ -127,6 +128,8 @@ async def add_comment(photo_id: uuid.UUID, body: CommentIn, background: Backgrou
     text = body.body.strip()
     if not text:
         raise AppError(422, "empty_message")
+    if any_profanity(text):
+        raise AppError(422, "comment_profanity")
 
     parent = None
     if body.parent_id:

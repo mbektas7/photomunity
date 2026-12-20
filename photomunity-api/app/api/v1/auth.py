@@ -23,7 +23,8 @@ from app.schemas import (
     AuthResponse, ChangePasswordIn, EmailIn, LoginIn, MeOut, OAuthIn, RefreshIn, RegisterIn, ResetPasswordIn,
     TokenIn, TokenPair,
 )
-from app.services import storage
+from app.services import apple_signin, storage
+from app.services.app_settings import decrypt, encrypt
 from app.services.email import send_template
 from app.services.oauth import OAuthError, verify_id_token
 from app.services.ratelimit import rate_limit
@@ -142,10 +143,16 @@ async def oauth_login(provider: Literal["google", "apple"], body: OAuthIn, db: A
             is_new = True
         elif profile.email_verified:
             user.email_verified = True
-        db.add(AuthIdentity(user_id=user.id, provider=prov, provider_uid=profile.sub))
+        ident = AuthIdentity(user_id=user.id, provider=prov, provider_uid=profile.sub)
+        db.add(ident)
 
     if not user or not user.is_active:
         raise AppError(403, "account_disabled")
+    if provider == "apple" and body.authorization_code and profile.audience and apple_signin.configured():
+        # Hesap silinince Apple erişimini iptal edebilmek için yenileme belirteci saklanır (5.1.1(v)); hata girişi engellemez
+        refresh_token = await run_in_threadpool(apple_signin.exchange_code, body.authorization_code, profile.audience)
+        if refresh_token:
+            ident.provider_token = encrypt(apple_signin.pack(refresh_token, profile.audience))
     tokens = await issue_tokens(db, user)
     await db.commit()
     await db.refresh(user)
@@ -262,7 +269,15 @@ async def delete_account(background: BackgroundTasks, user: User = Depends(get_c
     photos = (await db.execute(select(Photo.original_key, Photo.variants).where(Photo.user_id == user.id))).all()
     keys = [orig for orig, _ in photos] + [v["key"] for _, variants in photos for v in (variants or {}).values()]
     keys += [k for k in (user.avatar_key, user.cover_key) if k]
+    # Apple ile giriş: Apple'daki yetki de iptal edilir (App Store 5.1.1(v)); belirteç yoksa yalnız log'a düşer
+    apple_tokens = [plain for (tok,) in (await db.execute(
+        select(AuthIdentity.provider_token).where(AuthIdentity.user_id == user.id,
+                                                  AuthIdentity.provider == AuthProvider.apple,
+                                                  AuthIdentity.provider_token.is_not(None)))).all()
+                    if (plain := decrypt(tok))]
     await db.delete(user)
     await db.commit()
     background.add_task(run_in_threadpool, storage.delete_objects, keys)
+    if apple_tokens:
+        background.add_task(run_in_threadpool, apple_signin.revoke_all, apple_tokens)
     return Response(status_code=204)

@@ -6,6 +6,12 @@
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<!-- Uygulamanın dilleri (App Store'da listelenir; izin metinleri en.lproj / tr.lproj InfoPlist.strings'te) -->
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>tr</string>
+	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>CFBundleDisplayName</key>
@@ -59,20 +65,16 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<key>UISupportedInterfaceOrientations~ipad</key>
-	<array>
-		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationPortraitUpsideDown</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
-	</array>
+	<!-- İzin metinleri: varsayılan Türkçe; dil bazında en.lproj / tr.lproj InfoPlist.strings -->
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Paylaşmak istediğin fotoğrafı seçebilmen için.</string>
+	<string>Paylaşmak istediğin fotoğrafı, profil ve kapak görselini kitaplığından seçebilmen için.</string>
+	<!-- Paylaşım sayfası (share_sheet.dart) PNG kart paylaşır; iOS paylaşım menüsündeki "Resmi Kaydet" bu anahtar yoksa uygulamayı çökertir -->
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Paylaşım kartlarını ve görselleri fotoğraf kitaplığına kaydedebilmen için.</string>
+	<!-- Konum yalnızca kullanırken istenir. "Her zaman" anahtarı yok: geolocator Podfile'da
+	     BYPASS_PERMISSION_LOCATION_ALWAYS=1 ile derlenir, ikili "always" API'sine başvurmaz. -->
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Fotoğrafına ve profiline isteğe bağlı konum ekleyebilmen için.</string>
-	<!-- Uygulama konumu yalnızca kullanırken ister; konum kitaplığı bu anahtara da başvurduğu için App Store zorunlu tutuyor -->
-	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Fotoğrafına ve profiline isteğe bağlı konum ekleyebilmen için. Konumun yalnızca uygulamayı kullanırken alınır.</string>
+	<string>İstersen fotoğrafına ve profiline konum ekleyebilmen, mesajda konum paylaşabilmen ve gökyüzü araçlarında (gün doğumu, Samanyolu, Ay) bulunduğun yere göre hesap yapabilmek için. Konum yalnızca uygulamayı kullanırken alınır.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Mesajda fotoğraf çekip gönderebilmen, görüntülü aramalarda görüntünü paylaşabilmen ve gökyüzü planlayıcıda Samanyolu ile Ay'ın yolunu kamera görüntüsü üzerinde gösterebilmek için.</string>
 	<key>NSMicrophoneUsageDescription</key>
@@ -84,9 +86,13 @@
 		<string>voip</string>
 		<string>remote-notification</string>
 	</array>
+	<!-- İlk App Store sürümü reklamsız (ADS_ENABLED=false) ve izleme izni hiç istenmez. Anahtar yine de duruyor:
+	     uygulamaya bağlı Google Mobile Ads / UMP ikilisi requestTrackingAuthorization API'sine başvuruyor ve Apple
+	     yükleme sırasında amaç metnini arıyor. Reklam açılınca ATT, izin formundan sonra istenir (monetization.dart). -->
 	<key>NSUserTrackingUsageDescription</key>
-	<string>Sana daha ilgili reklamlar gösterebilmek için.</string>
-	<!-- AdMob uygulama kimliği: Google'ın herkese açık TEST kimliği; yayından önce gerçek kimlikle değiştirin. -->
+	<string>Sana daha ilgili reklamlar gösterebilmek için. İzin vermezsen reklamlar yine gösterilir ama kişiselleştirilmez.</string>
+	<!-- AdMob uygulama kimliği: google_mobile_ads SDK'sı uygulamaya bağlı olduğu sürece açılışta zorunlu.
+	     Varsayılan Google TEST kimliği (Release.xcconfig); reklam açılmadan önce Secrets.xcconfig'de gerçeğiyle değiştirin. -->
 	<key>GADApplicationIdentifier</key>
 	<string>$(ADMOB_APP_ID)</string>
 	<!-- Google ile giriş: iOS client id'nin ters çevrilmiş hali (yyyy yerine gerçek id gelmeli) -->

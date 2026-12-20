@@ -20,6 +20,7 @@ from app.services import storage
 from app.services.moderation import moderate
 from app.services.notifications import deliver, notify
 from app.services.profile_images import ProfileImageError, process_profile_image
+from app.services.profanity import any_profanity
 from app.services.ratelimit import limiter, rate_limit
 
 router = APIRouter(tags=["users"])
@@ -58,6 +59,9 @@ async def get_me(user: User = Depends(get_current_user), db: AsyncSession = Depe
 @router.patch("/me", response_model=MeDetail)
 async def update_me(body: MeUpdate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     data = body.model_dump(exclude_unset=True)
+    if any_profanity(*(data.get(k) for k in ("username", "display_name", "bio", "city") if isinstance(data.get(k), str)),
+                     *(data.get("specialties") or [])):
+        raise AppError(422, "profile_profanity")
     if data.get("call_permission", "") is None:
         data.pop("call_permission")
     if "username" in data and data["username"] != user.username:

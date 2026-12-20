@@ -100,6 +100,8 @@ class AuthIdentity(Base):
     provider: Mapped[AuthProvider] = mapped_column(Enum(AuthProvider, name="auth_provider"))
     provider_uid: Mapped[str] = mapped_column(String(320))
     password_hash: Mapped[str | None] = mapped_column(String(255))
+    # Apple: hesap silinince iptal edilecek yenileme belirteci (app_settings.encrypt ile şifreli, apple_signin.pack biçimi)
+    provider_token: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created()
 
 

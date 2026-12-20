@@ -8,7 +8,7 @@ from app.api.deps import get_current_user
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.errors import AppError
-from app.models import Photo, Report, ReportReason, User
+from app.models import Comment, Message, Photo, Report, ReportReason, User
 from app.schemas import ReportIn, ReportOut, ResolveReportIn
 from app.services.ratelimit import rate_limit
 
@@ -81,6 +81,12 @@ async def resolve_report(report_id: uuid.UUID, body: ResolveReportIn, _: User = 
         if report.target_type == "photo":
             photo = await db.get(Photo, report.target_id)
             user_id = photo.user_id if photo else None
+        elif report.target_type == "comment":  # yorum / mesaj şikayetinde hedef kimliği içeriğin kendisidir, yazarı bulunur
+            comment = await db.get(Comment, report.target_id)
+            user_id = comment.user_id if comment else None
+        elif report.target_type == "message":
+            message = await db.get(Message, report.target_id)
+            user_id = message.sender_id if message else None
         target = await db.get(User, user_id) if user_id else None
         if target:
             target.is_active = False

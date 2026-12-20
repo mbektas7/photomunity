@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:purchases_flutter/purchases_flutter.dart';
 
 import 'config.dart';
@@ -17,7 +18,7 @@ class AdsService {
       Platform.isIOS ? AppConfig.admobBannerIos : AppConfig.admobBannerAndroid;
 
   Future<void> start() async {
-    if (_started) return;
+    if (!AppConfig.adsEnabled || _started) return;
     _started = true;
     final done = Completer<void>();
     ConsentInformation.instance.requestConsentInfoUpdate(
@@ -28,6 +29,16 @@ class AdsService {
     );
     await done.future;
     if (!await ConsentInformation.instance.canRequestAds()) return;
+    // App Tracking Transparency (5.1.2): izin formundan sonra, oturum açıldıktan sonra sorulur (açılışta değil).
+    // İzin verilmezse AdMob IDFA kullanmaz; reklamlar kişiselleştirilmemiş olur.
+    // Gerekenler: Info.plist NSUserTrackingUsageDescription, Podfile PERMISSION_APP_TRACKING_TRANSPARENCY=1.
+    if (Platform.isIOS) {
+      try {
+        if (await Permission.appTrackingTransparency.isDenied) {
+          await Permission.appTrackingTransparency.request();
+        }
+      } catch (_) {}
+    }
     await MobileAds.instance.initialize();
     ready.value = true;
   }
@@ -38,6 +49,7 @@ class PurchasesService {
   bool _configured = false;
 
   bool get available =>
+      AppConfig.proEnabled &&
       (Platform.isIOS ? AppConfig.revenueCatIos : AppConfig.revenueCatAndroid)
           .isNotEmpty;
 

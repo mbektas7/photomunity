@@ -29,6 +29,14 @@ class AppConfig {
     defaultValue: '© OpenStreetMap katkıcıları © CARTO',
   );
 
+  /// Yayın anahtarları. Varsayılan kapalı: ilk App Store sürümü reklamsız ve aboneliksiz.
+  /// Kapalıyken AdMob ve RevenueCat hiç başlatılmaz, reklam alanları ve Pro satın alma girişleri gizlenir,
+  /// izleme izni (ATT) istenmez. Açmak için config/prod.json'da "ADS_ENABLED": "true" / "PRO_ENABLED": "true".
+  /// Reklamı açarken: Info.plist'e NSUserTrackingUsageDescription + SKAdNetworkItems, Podfile'a
+  /// PERMISSION_APP_TRACKING_TRANSPARENCY=1, Secrets.xcconfig'e gerçek ADMOB_APP_ID ve gerçek ADMOB_BANNER_IOS gerekir.
+  static const adsEnabled = bool.fromEnvironment('ADS_ENABLED');
+  static const proEnabled = bool.fromEnvironment('PRO_ENABLED');
+
   /// AdMob reklam birimleri. Varsayılanlar Google'ın resmi TEST birimleridir; yayından önce gerçekleriyle değiştirin.
   static const admobBannerAndroid = String.fromEnvironment(
     'ADMOB_BANNER_ANDROID',

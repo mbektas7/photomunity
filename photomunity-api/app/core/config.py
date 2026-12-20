@@ -82,6 +82,10 @@ class Settings(BaseSettings):
     apns_topic: str = ""           # uygulama paket kimliği; VoIP konusu <topic>.voip
     apns_private_key: str = ""     # .p8 içeriği (satır sonları \n olarak da verilebilir)
     apns_use_sandbox: bool = False
+    # Sign in with Apple (hesap silinince Apple belirtecini iptal etmek için; App Store 5.1.1(v)).
+    # "Sign in with Apple" yetkili .p8 anahtarı; boşsa APNs anahtarı denenir. Team ID: apns_team_id.
+    apple_signin_key_id: str = ""
+    apple_signin_private_key: str = ""
 
     @property
     def calls_enabled(self) -> bool:

@@ -141,6 +141,17 @@ REGISTRY: tuple[SettingDef, ...] = (
        "dash.cloudflare.com → Turnstile → site → Secret key. Halk oylamasında bot doğrulaması; boşsa atlanır.",
        "dash.cloudflare.com → Turnstile → site → Secret key. Bot check for public voting; skipped when empty.",
        secret=True, testable=True, max_length=200),
+    _d("apple_signin_key_id", "security", "Apple ile giriş Key ID", "Sign in with Apple Key ID",
+       "developer.apple.com → Keys → Sign in with Apple yetkili anahtarın 10 karakterlik kimliği. Hesap silinince "
+       "Apple erişimini iptal etmek için (App Store zorunluluğu). Boşsa APNs anahtarı kullanılır (o anahtarda "
+       "Sign in with Apple yetkisi açık olmalı). Team ID: Bildirimler → Apple Team ID.",
+       "developer.apple.com → Keys → the 10-character id of a key with Sign in with Apple enabled. Used to revoke "
+       "Apple access when an account is deleted (App Store requirement). When empty the APNs key is used (it must "
+       "have Sign in with Apple enabled). Team ID: Push → Apple Team ID.",
+       max_length=10, pattern=r"^[A-Z0-9]{10}$"),
+    _d("apple_signin_private_key", "security", "Apple ile giriş anahtarı (.p8)", "Sign in with Apple key (.p8)",
+       "Sign in with Apple yetkili .p8 dosyasının içeriği.", "Contents of the .p8 file with Sign in with Apple enabled.",
+       secret=True, kind="multiline", max_length=5_000),
     # ---- Moderasyon
     _d("moderation_provider", "moderation", "Otomatik denetim", "Automatic moderation",
        "none: kapalı. rekognition: yüklenen kareler AWS Rekognition ile denetlenir.",
@@ -282,7 +293,7 @@ def normalize(d: SettingDef, value: Any) -> str:
         if not isinstance(sa, dict) or sa.get("type") != "service_account" or not all(isinstance(sa.get(k), str) and sa[k] for k in need):
             raise SettingError("invalid_service_account")
         return json.dumps(sa, separators=(",", ":"))
-    if d.key == "apns_private_key":
+    if d.key in ("apns_private_key", "apple_signin_private_key"):
         pem = text.replace("\\n", "\n").replace("\r\n", "\n")
         if not (pem.startswith("-----BEGIN PRIVATE KEY-----") and pem.rstrip().endswith("-----END PRIVATE KEY-----")):
             raise SettingError("invalid_pem")

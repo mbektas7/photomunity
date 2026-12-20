@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from starlette.concurrency import run_in_threadpool
 
-from app.api.deps import can_view_photos, get_current_user, get_optional_user
+from app.api.deps import can_view_photos, get_current_user, get_optional_user, not_blocked
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.errors import AppError, request_locale
@@ -20,6 +20,7 @@ from app.schemas import (
 from app.services import storage
 from app.services.notifications import deliver, notify
 from app.services.photo_pipeline import process_photo
+from app.services.profanity import any_profanity
 from app.services.search import localized_ai_tags, normalize, set_search_text
 from app.services.ratelimit import rate_limit
 
@@ -141,6 +142,7 @@ async def complete_upload(photo_id: uuid.UUID, body: PhotoMetaIn, request: Reque
         raise AppError(404, "not_found")
     if photo.status != PhotoStatus.pending:
         raise AppError(409, "invalid_state")
+    _check_text(body)
     _apply_meta(photo, body.title, body.description, body.tags, body.location)
     if body.comment_policy:
         photo.comment_policy = body.comment_policy
@@ -167,6 +169,12 @@ async def _process_and_tag(photo_id: uuid.UUID) -> None:
 
     if await process_photo(photo_id) == PhotoStatus.published:
         await tag_photo(photo_id)
+
+
+def _check_text(body) -> None:
+    """Başlık, açıklama, etiketler ve eleştiri sorusu başkalarına görünür; küfür/hakaret içeremez."""
+    if any_profanity(body.title, body.description, *(body.tags or []), body.critique_question):
+        raise AppError(422, "photo_text_profanity")
 
 
 def _apply_rev7(photo: Photo, body) -> None:
@@ -232,6 +240,7 @@ async def update_photo(photo_id: uuid.UUID, body: PhotoUpdate, request: Request,
     photo = await _load(db, photo_id)
     if photo.user_id != user.id:
         raise AppError(404, "not_found")
+    _check_text(body)
     _apply_meta(photo, body.title, body.description, body.tags, body.location)
     if body.clear_location:
         photo.latitude = photo.longitude = photo.location_name = None
@@ -323,7 +332,8 @@ async def feed(before: datetime | None = None, limit: int = Query(20, le=50),
 async def explore(before: datetime | None = None, limit: int = Query(20, le=50),
                   viewer: User | None = Depends(get_optional_user), db: AsyncSession = Depends(get_db)):
     """Herkese açık profillerin en yeni paylaşımları. Faz 2'de etkileşim bazlı sıralama gelecek."""
-    q = _published().join(User, User.id == Photo.user_id).where(User.is_public.is_(True), User.is_active.is_(True))
+    q = _published().join(User, User.id == Photo.user_id).where(User.is_public.is_(True), User.is_active.is_(True),
+                                                                 *not_blocked(Photo.user_id, viewer))
     photos = list(await db.scalars(_paged(q, before, limit)))
     return _page(await _cards(db, photos, viewer), limit)
 
@@ -362,5 +372,7 @@ async def user_photos(username: str, before: datetime | None = None, limit: int 
         raise AppError(404, "not_found")
     if not await can_view_photos(db, viewer, owner):
         raise AppError(403, "private_profile")
-    photos = list(await db.scalars(_paged(_published().where(Photo.user_id == owner.id), before, limit)))
+    # Engellenen / engelleyen kişinin kareleri listelenmez (App Store 1.2)
+    q = _published().where(Photo.user_id == owner.id, *not_blocked(Photo.user_id, viewer))
+    photos = list(await db.scalars(_paged(q, before, limit)))
     return _page(await _cards(db, photos, viewer), limit)

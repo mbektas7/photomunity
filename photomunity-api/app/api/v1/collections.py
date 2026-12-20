@@ -16,6 +16,7 @@ from app.schemas import (
     CollectionCard, CollectionIn, CollectionOrderIn, CollectionOut, CollectionPhotoIn, CollectionPhotosIn, CollectionUpdate,
     UserCard,
 )
+from app.services.profanity import any_profanity
 
 router = APIRouter(tags=["collections"])
 MAX_COLLECTIONS = 50
@@ -131,6 +132,8 @@ async def create_collection(body: CollectionIn, user: User = Depends(get_current
     count = await db.scalar(select(func.count()).select_from(Collection).where(Collection.user_id == user.id)) or 0
     if count >= MAX_COLLECTIONS:
         raise AppError(409, "collection_limit")
+    if any_profanity(body.title, body.description):
+        raise AppError(422, "collection_profanity")
     photo_ids = await _eligible(db, body.photo_ids, user)
     c = Collection(id=uuid.uuid4(), user_id=user.id, title=body.title.strip(),
                    description=(body.description or "").strip() or None, position=count)
@@ -146,6 +149,8 @@ async def update_collection(collection_id: uuid.UUID, body: CollectionUpdate, us
                             db: AsyncSession = Depends(get_db)):
     c = await _owned(db, collection_id, user)
     data = body.model_dump(exclude_unset=True)
+    if any_profanity(data.get("title"), data.get("description")):
+        raise AppError(422, "collection_profanity")
     if data.get("title"):
         c.title = data["title"].strip()
     if "description" in data:

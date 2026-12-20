@@ -27,6 +27,7 @@ from app.services.contests import community_role, contest_status, is_admin_role
 from app.services.email import send_template
 from app.services.moderation import moderate
 from app.services.notifications import deliver, notify
+from app.services.profanity import any_profanity
 from app.services.profile_images import ProfileImageError, process_news_image, process_profile_image
 from app.services.ratelimit import rate_limit
 
@@ -102,6 +103,8 @@ async def community_out(db: AsyncSession, c: Community, viewer: User | None) -> 
 @router.post("/communities", response_model=CommunityOut, status_code=201,
              dependencies=[rate_limit("community_create", 5, 86400, by="user")])
 async def create_community(body: CommunityIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    if any_profanity(body.name, body.description, body.slug, body.city):
+        raise AppError(422, "community_name_profanity")
     slug = body.slug or slugify(body.name)
     if await db.scalar(select(Community.id).where(Community.slug == slug)):
         if body.slug:
@@ -142,7 +145,10 @@ async def update_community(slug: str, body: CommunityUpdate, user: User = Depend
                            db: AsyncSession = Depends(get_db)):
     c = await _get(db, slug)
     await _require_admin(db, c, user)
-    for k, v in body.model_dump(exclude_unset=True).items():
+    data = body.model_dump(exclude_unset=True)
+    if any_profanity(*(data.get(k) for k in ("name", "description", "city") if isinstance(data.get(k), str))):
+        raise AppError(422, "community_name_profanity")
+    for k, v in data.items():
         setattr(c, k, v.upper() if k == "country" and v else v)
     await db.commit()
     return await community_out(db, c, user)
@@ -489,6 +495,8 @@ async def create_post(slug: str, body: PostIn, user: User = Depends(get_current_
         if (not photo or photo.user_id != user.id or photo.hidden
                 or photo.status not in (PhotoStatus.published, PhotoStatus.processing)):
             raise AppError(422, "photo_not_eligible")
+    if any_profanity(body.title, body.body):
+        raise AppError(422, "post_profanity")
     images = []
     if body.kind == "news":
         prefix = f"photos/communities/{c.id}/news/"

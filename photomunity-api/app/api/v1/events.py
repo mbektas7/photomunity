@@ -20,6 +20,7 @@ from app.schemas import EventCard, EventIn, EventList, EventOut, EventUpdate, Us
 from app.services import themes as tsvc
 from app.services.contests import community_role, is_admin_role
 from app.services.notifications import deliver, notify
+from app.services.profanity import any_profanity
 from app.services.ratelimit import rate_limit
 
 router = APIRouter(tags=["events"])
@@ -128,6 +129,8 @@ async def create_event(slug: str, body: EventIn, background: BackgroundTasks, us
     """Topluluk sahibi/yöneticisi oluşturur; diğer üyelere "event_new" bildirimi gider."""
     c = await get_community(db, slug)
     await _require_admin(db, c, user)
+    if any_profanity(body.title, body.description, body.location_name, body.bring):
+        raise AppError(422, "event_profanity")
     starts = tsvc.to_utc(body.starts_at)
     ends = tsvc.to_utc(body.ends_at) if body.ends_at else None
     _check_dates(starts, ends, require_future=True)
@@ -161,6 +164,8 @@ async def update_event(event_id: uuid.UUID, body: EventUpdate, user: User = Depe
     if e.cancelled_at or event_status(e) == "past":
         raise AppError(409, "event_closed")
     data = body.model_dump(exclude_unset=True)
+    if any_profanity(*(data.get(k) for k in ("title", "description", "location_name", "bring"))):
+        raise AppError(422, "event_profanity")
     starts = tsvc.to_utc(data["starts_at"]) if data.get("starts_at") else as_aware(e.starts_at)
     ends = tsvc.to_utc(data["ends_at"]) if data.get("ends_at") else (None if "ends_at" in data else e.ends_at and as_aware(e.ends_at))
     if "starts_at" in data or "ends_at" in data:

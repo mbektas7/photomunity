@@ -1099,7 +1099,7 @@ class ModuleMenu extends ConsumerWidget {
       (LucideIcons.map, t('map.title'), '/map', 0),
       (LucideIcons.bookOpen, t('guide.title'), '/guide', 0),
       (LucideIcons.calculator, t('tools.title'), '/tools', 0),
-      (LucideIcons.sparkles, 'Photomunity Pro', '/pro', 0),
+      if (AppConfig.proEnabled) (LucideIcons.sparkles, 'Photomunity Pro', '/pro', 0),
       (LucideIcons.settings, t('settings.heading'), '/settings', 0),
     ];
     return SurfaceCard(
