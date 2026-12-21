@@ -16,6 +16,7 @@ import { api } from "@/lib/api";
 import { useLoadMore, usePhotoPages } from "@/lib/hooks";
 import type { ContestCard } from "@/lib/types";
 import { HowItWorks } from "@/components/intro";
+import { LoadError, LoadingSkeleton } from "@/components/states";
 
 export default function ExplorePage() {
   return (
@@ -43,7 +44,7 @@ function Explore() {
     },
     staleTime: 60_000,
   });
-  const { fetchNextPage, hasNextPage, isFetchingNextPage } = q;
+  const { fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError } = q;
   const loadMore = useCallback(() => !isFetchingNextPage && fetchNextPage(), [fetchNextPage, isFetchingNextPage]);
   const sentinel = useLoadMore(loadMore, !!hasNextPage);
   const items = q.data?.pages.flatMap((p) => p.items) ?? [];
@@ -101,11 +102,20 @@ function Explore() {
         {tab === "critique" && (
           <p className="mb-4 flex max-w-[60ch] items-start gap-2 text-sm text-ink-muted">{t("critique_lead")} <HowItWorks module="critique" /></p>
         )}
-        {q.isSuccess && items.length === 0 ? <p className="py-16 text-ink-muted">{tab === "critique" ? t("critique_empty") : t("empty")}</p> : <JustifiedWall photos={items} />}
+        {q.isPending ? (
+          <LoadingSkeleton variant="wall" />
+        ) : q.isError && !q.data ? (
+          <LoadError error={q.error} busy={q.isFetching} onRetry={() => void q.refetch()} />
+        ) : q.isSuccess && items.length === 0 ? (
+          <p className="py-16 text-ink-muted">{tab === "critique" ? t("critique_empty") : t("empty")}</p>
+        ) : (
+          <JustifiedWall photos={items} />
+        )}
       </section>
       <div className="mt-6"><AdSlot kind="banner" /></div>
       <div ref={sentinel} className="h-px" />
       {isFetchingNextPage && <p className="py-8 text-center text-sm text-ink-muted">{t("loading")}</p>}
+      {isFetchNextPageError && !isFetchingNextPage && <LoadError className="mb-8" error={q.error} onRetry={() => void fetchNextPage()} />}
     </div>
   );
 }

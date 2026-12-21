@@ -15,20 +15,32 @@ function locale() {
   return typeof document !== "undefined" ? document.documentElement.lang || "tr" : "tr";
 }
 
+/** Sunucu düz metin/HTML hata döndürdüğünde veya ağ koptuğunda gösterilecek mesaj (boş hata = sessiz başarısızlık olmasın). */
+function fallbackMessage(status: number) {
+  const en = locale().startsWith("en");
+  if (status === 0) return en ? "Couldn't connect. Check your connection and try again." : "Bağlantı kurulamadı. İnternetini kontrol edip tekrar dene.";
+  return en ? "Something went wrong. Please try again." : "Bir şeyler ters gitti. Lütfen tekrar dene.";
+}
+
 async function request<T>(url: string, init: Init = {}): Promise<T> {
-  const res = await fetch(url, {
-    method: init.method ?? "GET",
-    headers: { "content-type": "application/json", "accept-language": locale(), ...init.headers },
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
-    cache: "no-store",
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: init.method ?? "GET",
+      headers: { "content-type": "application/json", "accept-language": locale(), ...init.headers },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(0, "network", fallbackMessage(0));
+  }
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const err = data?.error;
     // FastAPI doğrulama hataları {detail: [{msg}]} biçiminde gelir
     const validation = Array.isArray(data?.detail) ? String(data.detail[0]?.msg ?? "") : "";
-    throw new ApiError(res.status, err?.code ?? (validation ? "validation" : "unknown"), err?.message ?? validation, err?.details ?? []);
+    throw new ApiError(res.status, err?.code ?? (validation ? "validation" : "unknown"), err?.message || validation || fallbackMessage(res.status), err?.details ?? []);
   }
   return data as T;
 }

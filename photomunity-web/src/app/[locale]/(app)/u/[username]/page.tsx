@@ -23,6 +23,7 @@ import { countryName } from "@/lib/format";
 import { useLoadMore, usePhotoPages } from "@/lib/hooks";
 import type { Equipment, Profile } from "@/lib/types";
 import { HowItWorks } from "@/components/intro";
+import { LoadError, NotFoundState } from "@/components/states";
 
 const KIT_ORDER: Equipment["type"][] = ["body", "lens", "drone", "flash", "tripod", "filter", "other"];
 
@@ -44,7 +45,16 @@ export default function ProfilePage() {
   const loadMore = useCallback(() => !isFetchingNextPage && fetchNextPage(), [fetchNextPage, isFetchingNextPage]);
   const sentinel = useLoadMore(loadMore, !!hasNextPage);
 
-  if (profile.error) {
+  if (profile.error && !profile.data) {
+    const e = profile.error instanceof ApiError ? profile.error : null;
+    if (e?.status === 404) return <NotFoundState title={t("not_found")} body={tu("not_found_profile_body")} />;
+    if (!e || e.status === 0 || e.status >= 500) {
+      return (
+        <div className="mx-auto max-w-[680px] px-4 py-20">
+          <LoadError error={profile.error} busy={profile.isFetching} onRetry={() => void profile.refetch()} />
+        </div>
+      );
+    }
     return (
       <div className="mx-auto max-w-[680px] px-4 py-20">
         <Notice tone="error">{profile.error instanceof ApiError ? profile.error.message : t("not_found")}</Notice>

@@ -13,7 +13,7 @@ import { Button, Notice, TextArea, TextField } from "@/components/ui";
 import { useRouter } from "@/i18n/navigation";
 import { ApiError, api } from "@/lib/api";
 import { SPECIALTIES } from "@/lib/format";
-import { useMe } from "@/lib/hooks";
+import { useLoginHref, useMe } from "@/lib/hooks";
 import type { Equipment, EquipmentType, Me } from "@/lib/types";
 
 const EQUIPMENT_TYPES: EquipmentType[] = ["body", "lens", "tripod", "filter", "flash", "drone", "other"];
@@ -40,13 +40,14 @@ function Welcome() {
   const params = useSearchParams();
   const next = safeNext(params.get("next"));
   const { data: me, isLoading } = useMe();
+  const loginHref = useLoginHref();
   const finish = useFinishOnboarding();
   const initial = Math.min(Math.max(Number(params.get("step")) || 1, 1), ONBOARDING_STEPS.length);
   const [step, setStep] = useState(initial);
 
   useEffect(() => {
-    if (!isLoading && !me) router.replace("/login");
-  }, [me, isLoading, router]);
+    if (!isLoading && me === null) router.replace(loginHref);
+  }, [me, isLoading, router, loginHref]);
   useEffect(() => {
     window.scrollTo({ top: 0 });
   }, [step]);

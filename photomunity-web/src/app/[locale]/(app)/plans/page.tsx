@@ -10,7 +10,7 @@ import { PlanRow, SharedPlanRow } from "@/components/plans";
 import { buttonClass } from "@/components/ui";
 import { Link, useRouter } from "@/i18n/navigation";
 import { api } from "@/lib/api";
-import { useLoadMore, useMe } from "@/lib/hooks";
+import { useLoadMore, useLoginHref, useMe } from "@/lib/hooks";
 import type { EventCard, Page, Plan, SharedPlan } from "@/lib/types";
 
 export default function PlansPage() {
@@ -19,11 +19,12 @@ export default function PlansPage() {
   const router = useRouter();
   const qc = useQueryClient();
   const { data: me, isLoading } = useMe();
+  const loginHref = useLoginHref();
   const [scope, setScope] = useState<"upcoming" | "past" | "friends">("upcoming");
 
   useEffect(() => {
-    if (!isLoading && !me) router.replace("/login");
-  }, [me, isLoading, router]);
+    if (!isLoading && me === null) router.replace(loginHref);
+  }, [me, isLoading, router, loginHref]);
 
   const q = useQuery({ queryKey: ["plans", scope], enabled: !!me && scope !== "friends", queryFn: () => api<Page<Plan>>(`me/plans?scope=${scope}`) });
   const events = useQuery({ queryKey: ["events", "mine"], enabled: !!me, queryFn: () => api<EventCard[]>("me/events") });

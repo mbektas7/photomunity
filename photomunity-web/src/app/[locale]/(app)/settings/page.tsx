@@ -12,9 +12,10 @@ import { Button, Notice, TextArea, TextField, Toggle } from "@/components/ui";
 import { usePathname, useRouter } from "@/i18n/navigation";
 import { ApiError, api } from "@/lib/api";
 import { SPECIALTIES } from "@/lib/format";
-import { useMe } from "@/lib/hooks";
+import { useLoginHref, useMe } from "@/lib/hooks";
 import { LicenseFields } from "@/components/license";
 import type { Equipment, EquipmentType, License, Me } from "@/lib/types";
+import { errorText } from "@/components/states";
 
 const EQUIPMENT_TYPES: EquipmentType[] = ["body", "lens", "tripod", "filter", "flash", "drone", "other"];
 
@@ -29,12 +30,13 @@ export default function SettingsPage() {
 function Settings() {
   const t = useTranslations("settings");
   const { data: me, isLoading } = useMe();
+  const loginHref = useLoginHref();
   const router = useRouter();
   const welcome = useSearchParams().get("welcome");
 
   useEffect(() => {
-    if (!isLoading && !me) router.replace("/login");
-  }, [me, isLoading, router]);
+    if (!isLoading && me === null) router.replace(loginHref);
+  }, [me, isLoading, router, loginHref]);
   if (!me) return <div className="h-[60vh]" aria-busy />;
 
   return (
@@ -114,11 +116,24 @@ function VerifyBanner() {
       <Notice>
         {resend.isSuccess ? t("verify_sent") : t("verify_needed")}{" "}
         {!resend.isSuccess && (
-          <button type="button" onClick={() => resend.mutate()} className="font-semibold text-ink underline underline-offset-4">
-            {t("verify_resend")}
+          <button
+            type="button"
+            onClick={() => resend.mutate()}
+            disabled={resend.isPending}
+            aria-busy={resend.isPending}
+            className="font-semibold text-ink underline underline-offset-4 disabled:cursor-wait disabled:opacity-60"
+          >
+            {resend.isPending ? t("verify_sending") : t("verify_resend")}
           </button>
         )}
       </Notice>
+      {resend.isError && (
+        <div className="mt-3">
+          <Notice tone="error">
+            {resend.error instanceof ApiError && resend.error.status === 429 ? t("verify_too_many") : errorText(resend.error, t("verify_failed"))}
+          </Notice>
+        </div>
+      )}
     </div>
   );
 }
@@ -159,7 +174,7 @@ function ProfileSection({ me }: { me: Me }) {
     onSuccess: (data) => {
       qc.setQueryData(["me"], data);
       qc.invalidateQueries({ queryKey: ["profile"] });
-      if (data.locale !== document.documentElement.lang) router.replace(pathname, { locale: data.locale });
+      if (data.locale !== document.documentElement.lang) router.replace(`${pathname}${window.location.search}`, { locale: data.locale });
     },
   });
 
@@ -337,6 +352,7 @@ function EquipmentSection({ initial }: { initial: Equipment[] }) {
           </Button>
         </div>
         {save.isSuccess && <Notice tone="success">{t("saved")}</Notice>}
+        {save.isError && <Notice tone="error">{errorText(save.error, t("save_failed"))}</Notice>}
       </div>
     </Section>
   );
@@ -395,6 +411,11 @@ function AccountSection() {
         >
           {t("delete_account")}
         </Button>
+        {del.isError && (
+          <div className="mt-4">
+            <Notice tone="error">{errorText(del.error, t("delete_account_failed"))}</Notice>
+          </div>
+        )}
       </div>
     </Section>
   );

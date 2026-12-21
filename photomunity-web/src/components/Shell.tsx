@@ -52,7 +52,7 @@ function LocaleSwitch({ className }: { className?: string }) {
   return (
     <button
       type="button"
-      onClick={() => router.replace(pathname, { locale: next })}
+      onClick={() => router.replace(`${pathname}${window.location.search}`, { locale: next })}
       className={clsx("h-11 min-w-11 rounded-full px-2 text-sm font-semibold text-ink-muted hover:bg-surface hover:text-ink", className)}
       aria-label={next === "en" ? "Switch to English" : "Türkçeye geç"}
     >

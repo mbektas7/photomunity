@@ -19,6 +19,7 @@ import { ExifChip, ExifGrid } from "@/components/ExifChip";
 import { FollowButton } from "@/components/FollowButton";
 import { JustifiedWall } from "@/components/JustifiedWall";
 import { ShareButton } from "@/components/ShareButton";
+import { LoadError, NotFoundState, errorText } from "@/components/states";
 import { Button, Notice, TextArea, TextField, buttonClass } from "@/components/ui";
 import { Link, useRouter } from "@/i18n/navigation";
 import { ApiError, api } from "@/lib/api";
@@ -78,8 +79,17 @@ export default function PhotoPage() {
     },
   });
 
-  if (q.error) {
+  if (q.error && !q.data) {
     const e = q.error instanceof ApiError ? q.error : null;
+    if (e?.status === 404) return <NotFoundState title={t("not_found")} />;
+    // Bağlantı/sunucu hatası: yeniden denenebilir
+    if (!e || e.status === 0 || e.status >= 500) {
+      return (
+        <div className="mx-auto max-w-[680px] px-4 py-20">
+          <LoadError error={q.error} busy={q.isFetching} onRetry={() => void q.refetch()} />
+        </div>
+      );
+    }
     return (
       <div className="mx-auto max-w-[680px] px-4 py-20">
         <Notice tone="error">{e?.message || t("not_found")}</Notice>
@@ -205,7 +215,13 @@ export default function PhotoPage() {
           </div>
 
           {editing ? (
-            <EditForm photo={photo} busy={save.isPending} onCancel={() => setEditing(false)} onSave={(b) => save.mutate(b)} />
+            <EditForm
+              photo={photo}
+              busy={save.isPending}
+              error={save.isError ? errorText(save.error, t("save_failed")) : null}
+              onCancel={() => (setEditing(false), save.reset())}
+              onSave={(b) => save.mutate(b)}
+            />
           ) : (
             <>
               <div>
@@ -277,6 +293,7 @@ export default function PhotoPage() {
                   </button>
                 </Notice>
               )}
+              {save.isError && <Notice tone="error">{errorText(save.error, t("save_failed"))}</Notice>}
               <div className="flex items-center gap-2.5">
                 <LikeButton id={photo.id} liked={photo.liked_by_me} count={photo.like_count} size="lg" className="flex-1" />
                 <ShareButton title={photo.title ?? undefined} size={52} />
@@ -292,13 +309,18 @@ export default function PhotoPage() {
                   {isOwner && (
                     <>
                       <AddToCollection photoId={photo.id} />
-                      <Button variant="secondary" onClick={() => setEditing(true)}>
+                      <Button variant="secondary" onClick={() => (save.reset(), remove.reset(), setEditing(true))}>
                         {t("edit")}
                       </Button>
                       <Button variant="danger" busy={remove.isPending} onClick={() => window.confirm(t("delete_confirm")) && remove.mutate()}>
                         {t("delete")}
                       </Button>
                     </>
+                  )}
+                  {remove.isError && (
+                    <div className="w-full">
+                      <Notice tone="error">{errorText(remove.error, t("delete_failed"))}</Notice>
+                    </div>
                   )}
                 </div>
               )}
@@ -328,7 +350,7 @@ export default function PhotoPage() {
   );
 }
 
-function EditForm({ photo, busy, onCancel, onSave }: { photo: PhotoDetail; busy: boolean; onCancel: () => void; onSave: (b: Record<string, unknown>) => void }) {
+function EditForm({ photo, busy, error, onCancel, onSave }: { photo: PhotoDetail; busy: boolean; error: string | null; onCancel: () => void; onSave: (b: Record<string, unknown>) => void }) {
   const t = useTranslations("photo");
   const tu = useTranslations("upload");
   const [title, setTitle] = useState(photo.title ?? "");
@@ -337,6 +359,8 @@ function EditForm({ photo, busy, onCancel, onSave }: { photo: PhotoDetail; busy:
   const [policy, setPolicy] = useState<CommentPolicy>(photo.comment_policy ?? "everyone");
   const [critique, setCritique] = useState({ requested: !!photo.critique_requested, question: photo.critique_question ?? "" });
   const [rights, setRights] = useState<{ license: License; downloadsDisabled: boolean }>({ license: photo.license ?? "all_rights", downloadsDisabled: !!photo.downloads_disabled });
+  // Konumu kaldırma formun parçası: diğer düzenlemelerle birlikte Kaydet'te gönderilir
+  const [clearLocation, setClearLocation] = useState(false);
 
   return (
     <form
@@ -347,6 +371,7 @@ function EditForm({ photo, busy, onCancel, onSave }: { photo: PhotoDetail; busy:
           title, description, tags: tags.split(",").map((s) => s.trim()).filter(Boolean), comment_policy: policy,
           critique_requested: critique.requested, critique_question: critique.requested ? critique.question.trim() : "",
           license: rights.license, downloads_disabled: rights.downloadsDisabled,
+          ...(clearLocation ? { clear_location: true } : {}),
         });
       }}
     >
@@ -360,11 +385,19 @@ function EditForm({ photo, busy, onCancel, onSave }: { photo: PhotoDetail; busy:
       <div className="border-t border-line pt-5">
         <LicenseFields license={rights.license} downloadsDisabled={rights.downloadsDisabled} onChange={setRights} name="edit-license" />
       </div>
-      {photo.location && (
-        <Button type="button" variant="secondary" className="self-start" onClick={() => onSave({ clear_location: true })}>
+      {photo.location && (clearLocation ? (
+        <p className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
+          {t("location_will_be_removed")}
+          <button type="button" className="font-semibold text-accent-text underline underline-offset-4" onClick={() => setClearLocation(false)}>
+            {t("undo")}
+          </button>
+        </p>
+      ) : (
+        <Button type="button" variant="secondary" className="self-start" onClick={() => setClearLocation(true)}>
           {t("remove_location")}
         </Button>
-      )}
+      ))}
+      {error && <Notice tone="error">{error}</Notice>}
       <div className="flex gap-3">
         <Button type="submit" busy={busy}>
           {t("save")}

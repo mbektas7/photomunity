@@ -11,12 +11,13 @@ import { DateBlock, eventTimeRange } from "@/components/events";
 import { StaticMap } from "@/components/PickMap";
 import { MoonShape, fmtTime, useMounted } from "@/components/sky";
 import { Button, Notice, buttonClass } from "@/components/ui";
+import { NotFoundState } from "@/components/states";
 import { CloudLine, useForecast } from "@/components/weather";
 import { Link } from "@/i18n/navigation";
 import { ApiError, api } from "@/lib/api";
 import { planNight } from "@/lib/astro";
 import { pct } from "@/lib/format";
-import { useMe } from "@/lib/hooks";
+import { useMe, useLoginHref } from "@/lib/hooks";
 import { ReportMenu } from "@/components/ReportDialog";
 import { moonPhaseKey } from "@/lib/sky";
 import type { CommunityEvent, UserCard } from "@/lib/types";
@@ -60,6 +61,7 @@ function NightSky({ e }: { e: CommunityEvent }) {
 }
 
 export default function EventPage() {
+  const loginHref = useLoginHref();
   const { id } = useParams<{ id: string }>();
   const t = useTranslations("events");
   const locale = useLocale();
@@ -79,6 +81,7 @@ export default function EventPage() {
   });
   const cancel = useMutation({ mutationFn: () => api<CommunityEvent>(`events/${id}/cancel`, { method: "POST" }), onSuccess: refresh });
 
+  if (q.error instanceof ApiError && q.error.status === 404 && !q.data) return <NotFoundState title={t("not_found")} />;
   if (q.error) {
     return <div className="mx-auto max-w-[680px] px-4 py-20"><Notice tone="error">{q.error instanceof ApiError && q.error.message ? q.error.message : t("not_found")}</Notice></div>;
   }
@@ -156,7 +159,7 @@ export default function EventPage() {
               <Link href={`/c/${e.community.slug}`} className="font-semibold text-accent-text hover:underline">{t("join_community")}</Link>
             </p>
           )}
-          {open && !me && <Link href="/login" className={buttonClass("primary")}>{t("login_to_attend")}</Link>}
+          {open && !me && <Link href={loginHref} className={buttonClass("primary")}>{t("login_to_attend")}</Link>}
           {e.attending && open && <p className="text-sm font-semibold text-accent-text">{t("you_are_going")}</p>}
           {err && <Notice tone="error">{err instanceof ApiError && err.message ? err.message : t("error")}</Notice>}
           {e.can_manage && open && (

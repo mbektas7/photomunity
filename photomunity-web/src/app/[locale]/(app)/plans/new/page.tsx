@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect } from "react";
 import { type PlanPrefill, PlanForm } from "@/components/plans";
 import { Link, useRouter } from "@/i18n/navigation";
-import { useMe } from "@/lib/hooks";
+import { useLoginHref, useMe } from "@/lib/hooks";
 import { PLAN_KINDS, type PlanKind } from "@/lib/types";
 
 export default function NewPlanPage() {
@@ -23,10 +23,11 @@ function NewPlan() {
   const params = useSearchParams();
   const router = useRouter();
   const { data: me, isLoading } = useMe();
+  const loginHref = useLoginHref();
 
   useEffect(() => {
-    if (!isLoading && !me) router.replace("/login");
-  }, [me, isLoading, router]);
+    if (!isLoading && me === null) router.replace(loginHref);
+  }, [me, isLoading, router, loginHref]);
 
   const kind = params.get("kind");
   const lat = num(params.get("lat")), lng = num(params.get("lng"));

@@ -10,7 +10,7 @@ import { LicenseFields } from "@/components/license";
 import { Button, Notice, TextArea, TextField } from "@/components/ui";
 import { useRouter } from "@/i18n/navigation";
 import { ApiError, api, uploadToStorage } from "@/lib/api";
-import { useMe } from "@/lib/hooks";
+import { useLoginHref, useMe } from "@/lib/hooks";
 import type { CommentPolicy, License, Location } from "@/lib/types";
 import { HowItWorks } from "@/components/intro";
 
@@ -45,7 +45,10 @@ export default function UploadPage() {
   const tq = useTranslations("quality");
   const router = useRouter();
   const { data: me, isLoading } = useMe();
+  const loginHref = useLoginHref();
   const input = useRef<HTMLInputElement>(null);
+  // Depolamaya yüklenmiş dosyanın kaydı: /complete başarısız olursa yeniden denemede dosya tekrar yüklenmez
+  const uploaded = useRef<{ file: File; photoId: string } | null>(null);
 
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -65,14 +68,15 @@ export default function UploadPage() {
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
-    if (!isLoading && !me) router.replace("/login");
-  }, [me, isLoading, router]);
+    if (!isLoading && me === null) router.replace(loginHref);
+  }, [me, isLoading, router, loginHref]);
 
   useEffect(() => () => void (preview && URL.revokeObjectURL(preview)), [preview]);
 
   async function choose(f: File | undefined) {
     if (!f) return;
     setError(null);
+    uploaded.current = null;
     setFile(f);
     setPreview(f.type.includes("hei") ? null : URL.createObjectURL(f));
     setIssues(await precheck(f));
@@ -96,14 +100,21 @@ export default function UploadPage() {
     if (!file || issues.length) return;
     setError(null);
     setProgress(0);
+    let photoId = uploaded.current?.file === file ? uploaded.current.photoId : null;
     try {
-      const contentType = file.type || "image/heic";
-      const slot = await api<{ photo_id: string; upload_url: string; fields: Record<string, string> }>("photos/upload-url", {
-        method: "POST",
-        body: { content_type: contentType, size_bytes: file.size },
-      });
-      await uploadToStorage(slot.upload_url, slot.fields, file, setProgress);
-      await api(`photos/${slot.photo_id}/complete`, {
+      if (!photoId) {
+        const contentType = file.type || "image/heic";
+        const slot = await api<{ photo_id: string; upload_url: string; fields: Record<string, string> }>("photos/upload-url", {
+          method: "POST",
+          body: { content_type: contentType, size_bytes: file.size },
+        });
+        await uploadToStorage(slot.upload_url, slot.fields, file, setProgress);
+        photoId = slot.photo_id;
+        uploaded.current = { file, photoId };
+      } else {
+        setProgress(1);
+      }
+      await api(`photos/${photoId}/complete`, {
         method: "POST",
         body: {
           title: title || null,
@@ -117,10 +128,19 @@ export default function UploadPage() {
           downloads_disabled: effectiveRights.downloadsDisabled,
         },
       });
-      router.push(`/p/${slot.photo_id}`);
+      uploaded.current = null;
+      router.push(`/p/${photoId}`);
     } catch (err) {
+      // Önceki deneme aslında tamamlanmışsa (yanıt kaybolmuş) fotoğraf zaten işleniyor: sayfasına geçilir
+      if (photoId && err instanceof ApiError && err.status === 409) {
+        uploaded.current = null;
+        router.push(`/p/${photoId}`);
+        return;
+      }
+      // Yükleme kaydı bulunamadıysa (süresi dolmuş) bir sonraki denemede dosya baştan yüklenir
+      if (err instanceof ApiError && err.status === 404) uploaded.current = null;
       setProgress(null);
-      setError(err instanceof ApiError ? err.message : t("upload_failed"));
+      setError((err instanceof ApiError && err.message) || t("upload_failed"));
     }
   }
 
@@ -165,7 +185,15 @@ export default function UploadPage() {
                 {!uploading && (
                   <button
                     type="button"
-                    onClick={() => (setFile(null), setPreview(null), setIssues([]))}
+                    onClick={() => {
+                      setFile(null);
+                      setPreview(null);
+                      setIssues([]);
+                      setError(null);
+                      uploaded.current = null;
+                      // Aynı dosya yeniden seçilebilsin (değer aynı kalırsa onChange tetiklenmez)
+                      if (input.current) input.current.value = "";
+                    }}
                     className="absolute right-3 top-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white"
                     aria-label={t("remove")}
                   >
@@ -183,7 +211,10 @@ export default function UploadPage() {
             type="file"
             accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic"
             className="sr-only"
-            onChange={(e) => choose(e.target.files?.[0])}
+            onChange={(e) => {
+              void choose(e.target.files?.[0]);
+              e.target.value = "";
+            }}
           />
 
           {issues.length > 0 && (

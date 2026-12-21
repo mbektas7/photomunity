@@ -9,7 +9,7 @@ import { Avatar } from "@/components/Avatar";
 import { Link, useRouter } from "@/i18n/navigation";
 import { api } from "@/lib/api";
 import { buttonClass } from "@/lib/button-class";
-import { useLoadMore, useMe } from "@/lib/hooks";
+import { useLoadMore, useLoginHref, useMe } from "@/lib/hooks";
 import { relativeTime } from "@/lib/relative-time";
 import type { AppNotification, NotificationPage } from "@/lib/types";
 
@@ -52,6 +52,7 @@ export default function NotificationsPage() {
   const router = useRouter();
   const qc = useQueryClient();
   const { data: me, isLoading } = useMe();
+  const loginHref = useLoginHref();
   const marked = useRef(false);
 
   const q = useInfiniteQuery({
@@ -66,8 +67,8 @@ export default function NotificationsPage() {
   const sentinel = useLoadMore(loadMore, !!hasNextPage);
 
   useEffect(() => {
-    if (!isLoading && !me) router.replace("/login");
-  }, [me, isLoading, router]);
+    if (!isLoading && me === null) router.replace(loginHref);
+  }, [me, isLoading, router, loginHref]);
 
   // Sayfa açıldığında okunmamışlar okundu sayılır; listede vurgu bu ziyaret boyunca kalır
   useEffect(() => {

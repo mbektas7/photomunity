@@ -193,10 +193,16 @@ function EnterPanel({ c }: { c: Contest }) {
   const pathname = usePathname();
   const qc = useQueryClient();
   const [picker, setPicker] = useState(false);
-  const refresh = () => qc.invalidateQueries({ queryKey: ["contest", c.id] });
+  // Katılım/geri çekme hem yarışma kartını hem katılımcı listesini (["contest-entries", id, …]) değiştirir
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["contest", c.id] });
+    qc.invalidateQueries({ queryKey: ["contest-entries", c.id] });
+  };
   const enter = useMutation({
     mutationFn: (photoId: string) => api(`contests/${c.id}/entries`, { method: "POST", body: { photo_id: photoId } }),
     onSuccess: () => { setPicker(false); refresh(); },
+    // Hata seçicinin arkasında kalmasın: seçici kapanır, hata panelde görünür
+    onError: () => setPicker(false),
   });
   const withdraw = useMutation({ mutationFn: () => api(`contests/${c.id}/entries/me`, { method: "DELETE" }), onSuccess: refresh });
 

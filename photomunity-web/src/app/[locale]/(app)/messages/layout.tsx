@@ -41,7 +41,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const user = mounted ? me : undefined;
 
   useEffect(() => {
-    if (!isLoading && !me) router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+    if (!isLoading && me === null) router.replace(`/login?next=${encodeURIComponent(pathname)}`);
   }, [me, isLoading, router, pathname]);
 
   // Açık olduğum gruptan çıkarıldıysam ya da grup silindiyse grup listesine dön ve uyar

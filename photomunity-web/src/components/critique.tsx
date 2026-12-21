@@ -9,7 +9,7 @@ import { Avatar } from "@/components/Avatar";
 import { Button, Notice, Toggle } from "@/components/ui";
 import { Link } from "@/i18n/navigation";
 import { ApiError, api } from "@/lib/api";
-import { useMe } from "@/lib/hooks";
+import { useMe, useLoginHref } from "@/lib/hooks";
 import { relativeTime } from "@/lib/relative-time";
 import { CRITERIA, type Critique, type CritiqueList, type Criterion, type PhotoDetail } from "@/lib/types";
 import { HowItWorks } from "@/components/intro";
@@ -193,6 +193,7 @@ function CritiqueItem({ c, photoId }: { c: Critique; photoId: string }) {
 
 /** Fotoğraf detayında eleştiri bölümü: soru, ortalamalar, eleştiriler ve benimki. */
 export function CritiqueSection({ photo }: { photo: PhotoDetail }) {
+  const loginHref = useLoginHref();
   const t = useTranslations("critique");
   const { data: me } = useMe();
   const [writing, setWriting] = useState(false);
@@ -239,7 +240,7 @@ export function CritiqueSection({ photo }: { photo: PhotoDetail }) {
       )}
       {!me && photo.critique_requested && (
         <p className="text-sm text-ink-muted">
-          <Link href="/login" className="font-semibold text-accent-text hover:underline">{t("login")}</Link>
+          <Link href={loginHref} className="font-semibold text-accent-text hover:underline">{t("login")}</Link>
         </p>
       )}
       {d && writing && <CritiqueForm photoId={photo.id} mine={d.my_critique} onDone={() => setWriting(false)} />}

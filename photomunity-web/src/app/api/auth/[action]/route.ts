@@ -28,12 +28,23 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ action: st
   const target = TARGETS[action];
   if (!target) return NextResponse.json({ error: { code: "not_found", message: "Not found" } }, { status: 404 });
 
-  const upstream = await fetch(`${API_URL}/${target}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "accept-language": req.headers.get("accept-language") ?? "tr" },
-    body: await req.text(),
-    cache: "no-store",
-  });
+  let upstream: Response;
+  try {
+    upstream = await fetch(`${API_URL}/${target}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "accept-language": req.headers.get("accept-language") ?? "tr",
+        // Gerçek istemci IP'si: giriş/kayıt hız sınırı kişi başına işlesin, tüm site için ortak değil
+        ...(req.headers.get("x-forwarded-for") ? { "x-forwarded-for": req.headers.get("x-forwarded-for")! } : {}),
+      },
+      body: await req.text(),
+      cache: "no-store",
+    });
+  } catch {
+    // API'ye ulaşılamadı: boş mesajlı hata yerine istemci genel "tekrar dene" mesajını gösterir
+    return NextResponse.json({ error: { code: "unavailable", message: "" } }, { status: 503 });
+  }
   const data = await upstream.json().catch(() => ({}));
   if (!upstream.ok) return NextResponse.json(data, { status: upstream.status });
 

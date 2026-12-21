@@ -16,7 +16,7 @@ export default function NewCommunityPage() {
   const [form, setForm] = useState({ name: "", description: "", city: "", country: "" });
 
   useEffect(() => {
-    if (!isLoading && !me) router.replace("/login?next=/communities/new");
+    if (!isLoading && me === null) router.replace("/login?next=/communities/new");
   }, [me, isLoading, router]);
 
   const create = useMutation({

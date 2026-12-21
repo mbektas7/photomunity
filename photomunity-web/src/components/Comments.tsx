@@ -7,7 +7,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@/i18n/navigation";
 import { ApiError, api } from "@/lib/api";
-import { useMe } from "@/lib/hooks";
+import { useMe, useLoginHref } from "@/lib/hooks";
 import { relativeTime } from "@/lib/relative-time";
 import type { CommentPage, CommentPolicy, PhotoComment, PhotoDetail } from "@/lib/types";
 import { Avatar } from "./Avatar";
@@ -38,6 +38,7 @@ export function CommentPolicyField({ value, onChange }: { value: CommentPolicy; 
 type Target = { comment: PhotoComment; topId: string };
 
 export function Comments({ photo }: { photo: PhotoDetail }) {
+  const loginHref = useLoginHref();
   const t = useTranslations("comments");
   const qc = useQueryClient();
   const { data: me } = useMe();
@@ -163,7 +164,7 @@ export function Comments({ photo }: { photo: PhotoDetail }) {
             </form>
           ) : !me ? (
             <p className="text-[14.5px] text-ink-muted">
-              <Link href="/login" className="font-semibold text-accent-text hover:underline">
+              <Link href={loginHref} className="font-semibold text-accent-text hover:underline">
                 {t("sign_in")}
               </Link>{" "}
               {t("sign_in_hint")}

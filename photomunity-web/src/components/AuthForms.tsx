@@ -2,10 +2,11 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Link, useRouter } from "@/i18n/navigation";
 import { ApiError, authAction } from "@/lib/api";
+import { useMe } from "@/lib/hooks";
 import type { Me } from "@/lib/types";
 import { SocialButtons } from "./SocialButtons";
 import { Button, Notice, TextField } from "./ui";
@@ -32,6 +33,11 @@ export function LoginForm() {
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Zaten giriş yapmış kullanıcı giriş formunu görmez
+  const { data: me } = useMe();
+  useEffect(() => {
+    if (me) router.replace(next);
+  }, [me, next, router]);
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();

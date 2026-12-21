@@ -28,12 +28,19 @@ export function ShareButton({
       try {
         await navigator.share({ title, url: href });
         return;
-      } catch {
-        /* kullanıcı vazgeçti */
-        return;
+      } catch (e) {
+        // Kullanıcı paylaşım sayfasını kapattı: kopyalama yapılmaz
+        if (e instanceof DOMException && e.name === "AbortError") return;
+        // Başka bir hata (izin yok, desteklenmeyen veri): panoya kopyalamaya düşülür
       }
     }
-    await navigator.clipboard.writeText(href);
+    try {
+      await navigator.clipboard.writeText(href);
+    } catch {
+      // Pano erişimi yok (izin/güvensiz bağlam): bağlantı elle kopyalanabilsin
+      window.prompt(t("copy_link"), href);
+      return;
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
   }

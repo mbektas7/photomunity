@@ -12,7 +12,7 @@ import { JustifiedWall } from "@/components/JustifiedWall";
 import { Button, Notice, buttonClass } from "@/components/ui";
 import { Link } from "@/i18n/navigation";
 import { ApiError, api } from "@/lib/api";
-import { useLoadMore, useMe } from "@/lib/hooks";
+import { useLoadMore, useMe, useLoginHref } from "@/lib/hooks";
 import type { Page, Theme, ThemeEntry, ThemeWin } from "@/lib/types";
 import { HowItWorks } from "@/components/intro";
 
@@ -122,6 +122,7 @@ function WinnerCard({ entry, label }: { entry: ThemeEntry; label: string }) {
 
 /** Tema sayfası: başlık, geri sayım, katılım, sıralama sekmeleri ve kareler. */
 export function ThemeView({ theme, previous }: { theme: Theme; previous?: Theme | null }) {
+  const loginHref = useLoginHref();
   const t = useTranslations("theme");
   const locale = useLocale();
   const qc = useQueryClient();
@@ -181,7 +182,7 @@ export function ThemeView({ theme, previous }: { theme: Theme; previous?: Theme 
           {active && me && !theme.my_entry && (
             <Button variant="large" onClick={() => setPicking(true)}>{t("submit")}</Button>
           )}
-          {active && !me && <Link href="/login" className={buttonClass("large")}>{t("login_to_join")}</Link>}
+          {active && !me && <Link href={loginHref} className={buttonClass("large")}>{t("login_to_join")}</Link>}
           {theme.my_entry && (
             <div className="flex items-center gap-3 rounded-box bg-surface-2 p-2.5">
               {theme.my_entry.photo.images.thumb && (

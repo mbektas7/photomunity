@@ -486,6 +486,8 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
     return () => ro.disconnect();
   }, []);
 
+  /** Yeni sohbet oluşturuluyor: hızlı çift Enter'da ikinci POST /conversations gitmesin (isPending bir sonraki render'a kadar güncellenmez). */
+  const creating = useRef(false);
   /** Yeni sohbet: ilk mesaj sohbeti oluşturur; yanıt beklenir ve sohbet sayfasına geçilir. */
   const send = useMutation({
     mutationFn: async (payload: Record<string, unknown>) => {
@@ -543,7 +545,10 @@ export function Thread({ conversation, other, group, meId, initialText = "" }: {
     setPicker(false);
     setGifs(false);
     if (!cid) {
-      send.mutate(payload);
+      if (creating.current || send.isPending) return;
+      creating.current = true;
+      // Başarıda sohbet sayfasına geçilir; kilit açık kalmaz ki yönlendirme beklenirken ikinci sohbet oluşmasın
+      send.mutate(payload, { onError: () => { creating.current = false; } });
       return;
     }
     const reply = replyTo;

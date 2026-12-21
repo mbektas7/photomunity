@@ -193,7 +193,11 @@
     "ai_tags": "Tags",
     "ai_tags_hint": "Automatic tags",
     "ai_tag_remove": "Remove tag “{tag}”",
-    "ai_tag_remove_failed": "Couldn’t remove the tag."
+    "ai_tag_remove_failed": "Couldn’t remove the tag.",
+    "save_failed": "Couldn't save your changes. Try again.",
+    "delete_failed": "Couldn't delete the photo. Try again.",
+    "location_will_be_removed": "The location will be removed when you save.",
+    "undo": "Undo"
   },
   "profile": {
     "follow": "Follow",
@@ -348,7 +352,12 @@
     },
     "email_desc": {
       "weekly_digest": "Every Monday: the week’s likes and comments, new followers, the theme, events and upcoming contests."
-    }
+    },
+    "verify_sending": "Sending…",
+    "verify_too_many": "Too many attempts. Try again in a few minutes.",
+    "verify_failed": "Couldn't send the link. Try again.",
+    "save_failed": "Couldn't save. Try again.",
+    "delete_account_failed": "Couldn't delete your account. Try again."
   },
   "auth": {
     "login_title": "Log in",
@@ -1161,7 +1170,14 @@
     "minutes_short": "{count}m",
     "days_left": "{count, plural, one {# day} other {# days}} left",
     "hours_left": "{count, plural, one {# hour} other {# hours}} left",
-    "minutes_left": "{count, plural, one {# minute} other {# minutes}} left"
+    "minutes_left": "{count, plural, one {# minute} other {# minutes}} left",
+    "load_error": "Couldn't load. Check your connection and try again.",
+    "retry": "Try again",
+    "loading": "Loading…",
+    "not_found_body": "It may have been deleted or hidden, or the link may be wrong.",
+    "not_found_profile_body": "The username may have changed or the account may have been closed.",
+    "go_explore": "Go to Explore",
+    "copy_link": "Copy link"
   },
   "admin": {
     "title": "Admin",

@@ -1,6 +1,7 @@
 "use client";
 
 import clsx from "clsx";
+import { useLoginHref } from "@/lib/hooks";
 import { Copyright, Mail } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Toggle, buttonClass } from "@/components/ui";
@@ -64,6 +65,7 @@ export function LicenseFields({ license, downloadsDisabled, onChange, name = "li
 
 /** Fotoğraf detayında kullanım hakları satırı; "contact" ise "Lisans iste" düğmesi. */
 export function LicenseInfo({ photo, isOwner, loggedIn }: { photo: PhotoDetail; isOwner: boolean; loggedIn: boolean }) {
+  const loginHref = useLoginHref();
   const t = useTranslations("license");
   const l = photo.license ?? "all_rights";
   const url = CC_URL[l];
@@ -80,7 +82,7 @@ export function LicenseInfo({ photo, isOwner, loggedIn }: { photo: PhotoDetail; 
         {l === "all_rights" && <> · {t("short.all_rights", { name: photo.user.display_name })}</>}
       </span>
       {l === "contact" && !isOwner && photo.user.is_public && (
-        <Link href={loggedIn ? requestHref : "/login"} className={buttonClass("secondary", "!h-9 !min-h-9 px-3.5 text-[14px]")}>
+        <Link href={loggedIn ? requestHref : loginHref} className={buttonClass("secondary", "!h-9 !min-h-9 px-3.5 text-[14px]")}>
           <Mail className="h-4 w-4" aria-hidden /> {t("request")}
         </Link>
       )}

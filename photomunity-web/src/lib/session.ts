@@ -30,9 +30,13 @@ export async function readTokens() {
  * sayıp tüm oturumları kapatır. Bu yüzden yenileme, token başına tek bir istekte birleştirilir.
  * Birden fazla Next.js örneği çalıştırılırsa bu birleştirme Redis'e taşınmalı.
  */
-const inflight = new Map<string, Promise<Tokens | null>>();
+/** "invalid": backend token'ı reddetti (oturum gerçekten bitti). "unavailable": backend'e ulaşılamadı/5xx —
+ *  bu durumda çerezler silinmez, kullanıcı geçici bir aksaklık yüzünden oturumdan atılmaz. */
+export type RefreshResult = Tokens | "invalid" | "unavailable";
 
-export function refreshTokens(refreshToken: string): Promise<Tokens | null> {
+const inflight = new Map<string, Promise<RefreshResult>>();
+
+export function refreshTokens(refreshToken: string): Promise<RefreshResult> {
   let pending = inflight.get(refreshToken);
   if (!pending) {
     pending = fetch(`${API_URL}/auth/refresh`, {
@@ -41,10 +45,14 @@ export function refreshTokens(refreshToken: string): Promise<Tokens | null> {
       body: JSON.stringify({ refresh_token: refreshToken }),
       cache: "no-store",
     })
-      .then((r) => (r.ok ? (r.json() as Promise<Tokens>) : null))
-      .catch(() => null);
+      .then(async (r): Promise<RefreshResult> => {
+        if (r.ok) return (await r.json()) as Tokens;
+        return r.status === 401 ? "invalid" : "unavailable";
+      })
+      .catch((): RefreshResult => "unavailable");
     inflight.set(refreshToken, pending);
-    setTimeout(() => inflight.delete(refreshToken), 30_000);
+    // Başarılı yenileme 30 sn paylaşılır (eş zamanlı istekler aynı yeni çifti alır); başarısızlık hemen unutulur.
+    pending.then((r) => setTimeout(() => inflight.delete(refreshToken), typeof r === "object" ? 30_000 : 0));
   }
   return pending;
 }

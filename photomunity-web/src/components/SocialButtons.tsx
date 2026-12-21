@@ -53,7 +53,10 @@ export function SocialButtons({ onError }: { onError: (message: string) => void 
       // Giriş öncesi önbellekte "kullanıcı yok" (null) kalırsa hedef sayfa onu görüp /login'e geri atıyordu;
       // oturum değişti, eski kimliğe ait her şey atılır (çıkıştaki gibi).
       qc.clear();
-      router.push(res.is_new_user ? "/welcome" : "/feed");
+      // E-posta formlarındaki gibi ?next= korunur (davet, yarışma katılımı vb. girişten sonra devam etsin)
+      const raw = new URLSearchParams(window.location.search).get("next");
+      const next = raw && raw.startsWith("/") && !raw.startsWith("//") ? raw : "";
+      router.push(res.is_new_user ? (next ? `/welcome?next=${encodeURIComponent(next)}` : "/welcome") : next || "/feed");
     } catch (e) {
       onError(e instanceof ApiError ? e.message : t("social_failed"));
     } finally {

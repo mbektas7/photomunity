@@ -10,6 +10,7 @@ import { CollectionDialog, MultiPhotoPicker } from "@/components/collections";
 import { JustifiedWall } from "@/components/JustifiedWall";
 import { ShareButton } from "@/components/ShareButton";
 import { Button, Notice } from "@/components/ui";
+import { NotFoundState } from "@/components/states";
 import { Link, useRouter } from "@/i18n/navigation";
 import { ApiError, api } from "@/lib/api";
 import type { Collection } from "@/lib/types";
@@ -42,6 +43,7 @@ export default function CollectionPage() {
     },
   });
 
+  if (q.error instanceof ApiError && q.error.status === 404 && !q.data) return <NotFoundState title={t("not_found")} />;
   if (q.error) {
     return (
       <div className="mx-auto max-w-[680px] px-4 py-20">

@@ -193,7 +193,11 @@
     "ai_tags": "Etiketler",
     "ai_tags_hint": "Otomatik etiketler",
     "ai_tag_remove": "“{tag}” etiketini kaldır",
-    "ai_tag_remove_failed": "Etiket kaldırılamadı."
+    "ai_tag_remove_failed": "Etiket kaldırılamadı.",
+    "save_failed": "Değişiklikler kaydedilemedi. Tekrar dene.",
+    "delete_failed": "Fotoğraf silinemedi. Tekrar dene.",
+    "location_will_be_removed": "Kaydettiğinde konum kaldırılacak.",
+    "undo": "Geri al"
   },
   "profile": {
     "follow": "Takip et",
@@ -348,7 +352,12 @@
     },
     "email_desc": {
       "weekly_digest": "Her pazartesi: haftanın beğeni ve yorumları, yeni takipçiler, tema, etkinlikler ve yaklaşan yarışmalar."
-    }
+    },
+    "verify_sending": "Gönderiliyor…",
+    "verify_too_many": "Çok sık denedin. Birkaç dakika sonra tekrar dene.",
+    "verify_failed": "Bağlantı gönderilemedi. Tekrar dene.",
+    "save_failed": "Kaydedilemedi. Tekrar dene.",
+    "delete_account_failed": "Hesap silinemedi. Tekrar dene."
   },
   "auth": {
     "login_title": "Giriş yap",
@@ -1161,7 +1170,14 @@
     "minutes_short": "{count} dk",
     "days_left": "{count} gün kaldı",
     "hours_left": "{count} saat kaldı",
-    "minutes_left": "{count} dakika kaldı"
+    "minutes_left": "{count} dakika kaldı",
+    "load_error": "Yüklenemedi. Bağlantını kontrol edip tekrar dene.",
+    "retry": "Tekrar dene",
+    "loading": "Yükleniyor…",
+    "not_found_body": "Silinmiş, gizlenmiş ya da bağlantı hatalı olabilir.",
+    "not_found_profile_body": "Kullanıcı adı değişmiş ya da hesap kapatılmış olabilir.",
+    "go_explore": "Keşfet'e git",
+    "copy_link": "Bağlantıyı kopyala"
   },
   "admin": {
     "title": "Yönetim",

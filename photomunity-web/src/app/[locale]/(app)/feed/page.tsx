@@ -15,9 +15,10 @@ import { ThemeBanner } from "@/components/themes";
 import { buttonClass } from "@/components/ui";
 import { Link, useRouter } from "@/i18n/navigation";
 import { api } from "@/lib/api";
-import { useLoadMore, useMe, usePhotoPages } from "@/lib/hooks";
+import { useLoadMore, useLoginHref, useMe, usePhotoPages } from "@/lib/hooks";
 import type { CommunityCard, ContestCard } from "@/lib/types";
 import { HowItWorks } from "@/components/intro";
+import { LoadError, LoadingSkeleton } from "@/components/states";
 
 /** Açık (katılım) ve oylamadaki yarışmalar; en yakın bitişe göre. */
 function useLiveContests() {
@@ -79,15 +80,16 @@ export default function FeedPage() {
   const t = useTranslations("feed");
   const router = useRouter();
   const { data: me, isLoading: meLoading } = useMe();
+  const loginHref = useLoginHref();
   const feed = usePhotoPages(["feed"], "feed", !!me);
   const live = useLiveContests();
-  const { fetchNextPage, hasNextPage, isFetchingNextPage } = feed;
+  const { fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError } = feed;
   const loadMore = useCallback(() => !isFetchingNextPage && fetchNextPage(), [fetchNextPage, isFetchingNextPage]);
   const sentinel = useLoadMore(loadMore, !!hasNextPage);
 
   useEffect(() => {
-    if (!meLoading && !me) router.replace("/login");
-  }, [me, meLoading, router]);
+    if (!meLoading && me === null) router.replace(loginHref);
+  }, [me, meLoading, router, loginHref]);
 
   const items = feed.data?.pages.flatMap((p) => p.items) ?? [];
   const contests = live.data ?? [];
@@ -102,6 +104,8 @@ export default function FeedPage() {
         {me && !me.onboarding_done && <ProfileCompleteCard me={me} />}
         <HomeBanner />
         <ThemeBanner />
+        {me && feed.isPending && <LoadingSkeleton variant="cards" />}
+        {feed.isError && !feed.data && <LoadError error={feed.error} busy={feed.isFetching} onRetry={() => void feed.refetch()} />}
         {feed.isSuccess && items.length === 0 && (
           <div className="rounded-card bg-surface px-6 py-12">
             <h2 className="text-title">{t("empty_title")}</h2>
@@ -124,6 +128,7 @@ export default function FeedPage() {
         ))}
         <div ref={sentinel} className="h-px" />
         {isFetchingNextPage && <p className="py-8 text-center text-sm text-ink-muted">{t("loading")}</p>}
+        {isFetchNextPageError && !isFetchingNextPage && <LoadError error={feed.error} onRetry={() => void fetchNextPage()} />}
       </div>
       {contests.length > 0 && (
         <aside className="sticky top-6 hidden max-w-[360px] flex-[1_1_300px] flex-col gap-5 xl:flex">

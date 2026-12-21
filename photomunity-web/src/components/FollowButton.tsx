@@ -6,7 +6,7 @@ import { useState } from "react";
 import { useRouter } from "@/i18n/navigation";
 import { api } from "@/lib/api";
 import { buttonClass } from "@/lib/button-class";
-import { useMe } from "@/lib/hooks";
+import { useMe, useLoginHref } from "@/lib/hooks";
 import type { Profile } from "@/lib/types";
 import { Button } from "./ui";
 
@@ -29,6 +29,7 @@ export function FollowButton({
   variant?: "primary" | "outline";
   className?: string;
 }) {
+  const loginHref = useLoginHref();
   const t = useTranslations("profile");
   const { data: me } = useMe();
   const router = useRouter();
@@ -50,7 +51,7 @@ export function FollowButton({
   const sm = size === "sm" ? "h-9 min-h-9 px-4 text-[14px]" : undefined;
   if (!me) {
     return (
-      <Button className={sm ? `${sm} ${className ?? ""}` : className} variant={variant} onClick={() => router.push("/login")}>
+      <Button className={sm ? `${sm} ${className ?? ""}` : className} variant={variant} onClick={() => router.push(loginHref)}>
         {t("follow")}
       </Button>
     );

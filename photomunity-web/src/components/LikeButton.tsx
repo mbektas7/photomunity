@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { Heart } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
-import { useLike, useMe } from "@/lib/hooks";
+import { useLike, useMe, useLoginHref } from "@/lib/hooks";
 
 /**
  * Beğeni hapı. Beğenilmişse accent-tint zemin ve accent dolgulu kalp.
@@ -23,6 +23,7 @@ export function LikeButton({
   size?: "md" | "lg";
   className?: string;
 }) {
+  const loginHref = useLoginHref();
   const t = useTranslations("photo");
   const { data: me } = useMe();
   const like = useLike();
@@ -32,7 +33,11 @@ export function LikeButton({
   return (
     <button
       type="button"
-      onClick={() => (me ? like.mutate({ id, liked: !liked }) : router.push("/login"))}
+      onClick={() => {
+        if (!me) return router.push(loginHref);
+        // Önceki istek bitmeden ikinci tıklama yok sayılır (beğen/vazgeç istekleri sırasız işlenip ters sonuç vermesin)
+        if (!like.isPending) like.mutate({ id, liked: !liked });
+      }}
       aria-pressed={liked}
       aria-label={liked ? t("unlike_count", { count }) : t("like_count", { count })}
       className={clsx(
