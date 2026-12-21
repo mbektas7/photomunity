@@ -133,6 +133,14 @@ async def call_tick(ctx):
     await expire_tick()
 
 
+async def stuck_photo_tick(ctx):
+    """10 dakikada bir: 15 dakikadan uzun süredir "processing"te kalan kareleri "işlenemedi" olarak reddeder ve
+    sahibine bildirir (worker çöktüyse ya da kuyruğa alınamadıysa kare sonsuza dek beklemesin)."""
+    from app.services.photo_pipeline import fail_stuck_photos
+
+    return await fail_stuck_photos()
+
+
 async def startup(ctx):
     """Worker'ın ürettiği gerçek zamanlı olaylar (ör. cevapsız arama) Redis üzerinden API süreçlerine dağıtılır."""
     from redis.asyncio import from_url
@@ -167,6 +175,7 @@ class WorkerSettings:
         cron(reminder_tick, minute=set(range(2, 60, 5))),
         cron(plan_weather_tick, minute={23}),
         cron(ai_tag_backfill_tick, minute=set(range(4, 60, 10))),
+        cron(stuck_photo_tick, minute=set(range(7, 60, 10)), unique=True),
         cron(report_alert_tick, second={30}, unique=True),
         # Uzun sürebilir: büyük kullanıcı sayısında job_timeout'u aşmaması için kendi süresi
         cron(weekly_digest_tick, weekday=0, hour=6, minute=0, timeout=3 * 3600, unique=True),

@@ -8,7 +8,7 @@ from app.services import photo_pipeline
 from app.services.moderation import ModerationResult
 from app.services.ratelimit import limiter
 from tests.conftest import make_jpeg
-from tests.test_api import register
+from tests.test_api import register, verify_emails
 
 pytestmark = pytest.mark.asyncio
 
@@ -120,6 +120,7 @@ async def test_reports_auto_hide_and_admin_resolve(client, fake_storage, monkeyp
     photo_id = await upload_photo(client, owner, fake_storage)
 
     reporters = [(await register(client, f"izleyici{i}"))[0] for i in range(3)]
+    await verify_emails()  # otomatik gizlemede yalnız doğrulanmış hesapların şikâyeti sayılır
     for h in reporters[:2]:
         assert (await client.post("/reports", headers=h, json={"target_type": "photo", "target_id": photo_id, "reason": "spam"})).status_code == 201
     dup = await client.post("/reports", headers=reporters[0], json={"target_type": "photo", "target_id": photo_id, "reason": "spam"})

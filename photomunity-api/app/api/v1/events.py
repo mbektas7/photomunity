@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_optional_user
 from app.api.v1.communities import _get as get_community, _require_admin, community_cards
-from app.core.database import get_db
+from app.core.database import get_db, insert_ignore, lock_row
 from app.core.errors import AppError
 from app.core.security import as_aware
 from app.models import Community, CommunityEvent, CommunityMember, EventAttendee, Notification, User
@@ -216,9 +216,11 @@ async def attend(event_id: uuid.UUID, user: User = Depends(get_current_user), db
     if event_status(e) in ("cancelled", "past"):
         raise AppError(409, "event_closed")
     if not await db.get(EventAttendee, (e.id, user.id)):
+        # Kontenjan aşımına karşı: etkinlik satırı kilitlenir (PostgreSQL FOR UPDATE), sayım kilit altında yapılır
+        e = await lock_row(db, CommunityEvent, e.id)
         if e.capacity is not None and (await _counts(db, [e.id])).get(e.id, 0) >= e.capacity:
             raise AppError(409, "event_full")
-        db.add(EventAttendee(event_id=e.id, user_id=user.id))
+        await insert_ignore(db, EventAttendee, event_id=e.id, user_id=user.id)
         await db.commit()
     return await event_out(db, e, user)
 

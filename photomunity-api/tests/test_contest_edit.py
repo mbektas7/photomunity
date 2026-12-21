@@ -1,11 +1,15 @@
 """Yayınlanmış yarışmayı düzenleme: tarih/içerik değişikliği, kilitli alanlar, geçmiş aşama kuralları, bildirim ve
 bilgilendirme e-postaları; organizatör anonim yarışmada da katılımcıları görür."""
-from datetime import timedelta
+import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
+from sqlalchemy import update
 
+from app.core.database import SessionLocal
+from app.models import Contest
 from app.services.email import render
-from tests.test_api import register
+from tests.test_api import register, verify_emails
 from tests.test_phase1_complete import notifications, upload_photo
 from tests.test_phase2 import DEADLINE, RESULTS, T0, VOTING_END, clock, contest_body, make_community, outbox  # noqa: F401
 
@@ -55,7 +59,8 @@ async def test_edit_published_contest_notifies_and_emails(client, fake_storage, 
     # Yetkisiz düzenleme
     assert (await client.patch(f"/contests/{cid}", headers=fan, json={"rules": "x"})).status_code == 403
 
-    # Tarih uzatma: herkese bildirim, katılımcı ve jüriye e-posta
+    # Tarih uzatma: herkese bildirim, katılımcı ve jüriye e-posta (yalnız doğrulanmış adreslere)
+    await verify_emails()
     new_end = VOTING_END + timedelta(days=2)
     new_results = RESULTS + timedelta(days=2)
     r = await client.patch(f"/contests/{cid}", headers=owner, json={
@@ -84,9 +89,18 @@ async def test_edit_published_contest_notifies_and_emails(client, fake_storage, 
     s = (await client.patch("/me/notification-settings", headers=entrants[1], json={"email": {"contest_updated": False}})).json()
     assert s["email"] == {"contest_updated": False, "weekly_digest": True} and s["push"]["contest_updated"] is True
     outbox.clear()
+    # Saatte en fazla bir güncelleme e-postası: hemen ardından gelen değişiklik yalnız uygulama içi bildirim üretir
+    r = await client.patch(f"/contests/{cid}", headers=owner, json={"prizes": [{"rank": 1, "title": "Ara ödül"}]})
+    assert r.status_code == 200 and outbox == []
+    assert (await notifications(client, entrants[0]))["items"][0]["data"]["changed"] == ["prizes"]
+    async with SessionLocal() as db:  # bir saat geçmiş gibi
+        await db.execute(update(Contest).where(Contest.id == uuid.UUID(cid))
+                         .values(update_emailed_at=datetime.now(timezone.utc) - timedelta(hours=1, minutes=1)))
+        await db.commit()
     r = await client.patch(f"/contests/{cid}", headers=owner, json={"prizes": [{"rank": 1, "title": "Yeni ödül"}]})
     assert r.status_code == 200 and [p["title"] for p in r.json()["prizes"]] == ["Yeni ödül"]
     assert sorted(m["to"] for m in outbox) == ["girisci1@example.com", "juri1@example.com"]
+    assert all("unsubscribe" in m["headers"]["List-Unsubscribe"] for m in outbox)
     assert (await notifications(client, entrants[1]))["items"][0]["data"]["changed"] == ["prizes"]
 
     # Katılım kapandı: son gönderim tarihi artık taşınamaz, oylama bitişi taşınabilir

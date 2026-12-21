@@ -58,7 +58,7 @@ class FcmClient:
                 return True
         if r.status_code == 200:
             return True
-        if r.status_code == 404 or "UNREGISTERED" in r.text or "INVALID_ARGUMENT" in r.text:
+        if token_rejected(r.status_code, r.text):
             return False
         log.warning("FCM %s: %s", r.status_code, r.text[:300])
         return True
@@ -78,10 +78,19 @@ class FcmClient:
                 return True
         if r.status_code == 200:
             return True
-        if r.status_code == 404 or "UNREGISTERED" in r.text or "INVALID_ARGUMENT" in r.text:
+        if token_rejected(r.status_code, r.text):
             return False
         log.warning("FCM %s: %s", r.status_code, r.text[:300])
         return True
+
+
+def token_rejected(status_code: int, text: str) -> bool:
+    """FCM yanıtı token'ın kendisinin geçersiz olduğunu mu söylüyor? Yalnız o zaman token silinir.
+    INVALID_ARGUMENT tek başına yetmez: mesaj gövdesindeki bir hata (ör. veri alanı) da bu kodu döner."""
+    if status_code == 404 or "UNREGISTERED" in text:
+        return True
+    lowered = text.lower()
+    return "INVALID_ARGUMENT" in text and "registration token" in lowered and ("not a valid" in lowered or "not valid" in lowered)
 
 
 # PushKit (iOS VoIP) token'larının platformu: yalnız APNs VoIP ile gelen arama için; normal FCM push'larında kullanılmaz.

@@ -93,12 +93,15 @@ async def _unread(db: AsyncSession, m: ChatGroupMember) -> int:
 
 async def group_unread_counts(db: AsyncSession, user_id: uuid.UUID) -> tuple[int, int]:
     """(aktif gruplardaki okunmamış mesaj toplamı, bekleyen grup davetleri). Sessize alınmış gruplar da sayılır."""
-    total = invites = 0
-    for m in await db.scalars(select(ChatGroupMember).where(ChatGroupMember.user_id == user_id)):
-        if m.status == "invited":
-            invites += 1
-        else:
-            total += await _unread(db, m)
+    # Sık yoklanan uç: grup sayısından bağımsız iki sorgu (_unread ile aynı kurallar)
+    invites = await db.scalar(select(func.count()).select_from(ChatGroupMember).where(
+        ChatGroupMember.user_id == user_id, ChatGroupMember.status == "invited")) or 0
+    m = ChatGroupMember
+    total = await db.scalar(
+        select(func.count()).select_from(Message).join(m, and_(m.group_id == Message.group_id, m.user_id == user_id))
+        .where(m.status == "active", m.joined_at.is_not(None), Message.created_at >= m.joined_at,
+               or_(m.last_read_at.is_(None), Message.created_at > m.last_read_at),
+               Message.sender_id != user_id, Message.deleted_at.is_(None), Message.system.is_(None))) or 0
     return total, invites
 
 

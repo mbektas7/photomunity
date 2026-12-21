@@ -14,6 +14,21 @@ async def register(client, username, email=None):
     return {"Authorization": f"Bearer {r.json()['tokens']['access_token']}"}, r.json()
 
 
+async def verify_emails(*usernames: str) -> None:
+    """Testlerde e-posta doğrulamasını kısaltır: verilen (boşsa tüm) kullanıcıları doğrulanmış yapar."""
+    from sqlalchemy import update
+
+    from app.core.database import SessionLocal
+    from app.models import User
+
+    q = update(User).values(email_verified=True)
+    if usernames:
+        q = q.where(User.username.in_(usernames))
+    async with SessionLocal() as db:
+        await db.execute(q)
+        await db.commit()
+
+
 async def test_auth_flow(client):
     headers, body = await register(client, "mirac")
     assert body["user"]["email_verified"] is False
@@ -31,11 +46,12 @@ async def test_auth_flow(client):
 
     rotated = await client.post("/auth/refresh", json={"refresh_token": refresh_token})
     assert rotated.status_code == 200
+    # 60 sn içindeki tekrar (eşzamanlı yenileme / kaybolan yanıt): kullanıcı düşmez, yeni bir çift alır ve
+    # diğer oturumlar açık kalır; süre dışı tekrar tüm oturumları kapatır (test_launch_hardening)
     reused = await client.post("/auth/refresh", json={"refresh_token": refresh_token})
-    assert reused.status_code == 401  # rotasyon + yeniden kullanım tespiti
-    # yeniden kullanım tespiti diğer oturumu da kapatır
+    assert reused.status_code == 200 and reused.json()["refresh_token"] != rotated.json()["refresh_token"]
     again = await client.post("/auth/refresh", json={"refresh_token": rotated.json()["refresh_token"]})
-    assert again.status_code == 401
+    assert again.status_code == 200
 
     me = await client.get("/me", headers=headers)
     assert me.json()["username"] == "mirac"

@@ -6,9 +6,9 @@ from starlette.concurrency import run_in_threadpool
 from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import can_view_photos, get_current_user, get_optional_user, is_following
+from app.api.deps import can_view_photos, get_current_user, get_optional_user, is_blocked, is_following
 from app.core.config import get_settings
-from app.core.database import get_db
+from app.core.database import get_db, insert_ignore
 from app.core.errors import AppError
 from app.core.security import utcnow
 from app.models import Block, Equipment, Follow, Photo, PhotoStatus, User
@@ -149,8 +149,9 @@ async def follow(username: str, background: BackgroundTasks, viewer: User = Depe
     target = await _get_by_username(db, username)
     if target.id == viewer.id:
         raise AppError(400, "cannot_follow_self")
-    if not await is_following(db, viewer.id, target.id):
-        db.add(Follow(follower_id=viewer.id, followee_id=target.id))
+    if await is_blocked(db, viewer.id, target.id):
+        raise AppError(403, "blocked")
+    if await insert_ignore(db, Follow, follower_id=viewer.id, followee_id=target.id):
         # Takip bırakılıp tekrar edilirse aynı bildirim ikinci kez gönderilmez
         n = await notify(db, user_id=target.id, type="new_follower", actor_id=viewer.id, dedupe=True)
         await db.commit()

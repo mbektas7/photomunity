@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_user, get_optional_user
 from app.core.config import get_settings
-from app.core.database import get_db
+from app.core.database import get_db, insert_ignore, upsert
 from app.core.errors import AppError, request_locale
 from app.core.security import as_aware, hash_token, new_opaque_token, utcnow
 from app.models import (
@@ -33,6 +33,7 @@ from app.services.voting import (
 )
 
 router = APIRouter(tags=["contests"])
+UPDATE_EMAIL_INTERVAL = timedelta(hours=1)  # yarışma başına "güncellendi" e-postası sıklığı
 
 
 # ---------------------------------------------------------------- yardımcılar
@@ -221,12 +222,24 @@ async def update_contest(contest_id: uuid.UUID, body: ContestUpdate, background:
     if created:
         background.add_task(deliver, [n.id for n in created])
     direct.discard(user.id)
-    if direct:
+    now = utcnow()
+    # E-posta yalnız doğrulanmış adreslere ve yarışma başına en fazla saatte bir (art arda düzenlemeler spam olmasın);
+    # uygulama içi bildirim her değişiklikte gider. Abonelikten çıkma başlıkları haftalık özetteki gibi eklenir.
+    if direct and (c.update_emailed_at is None or now - as_aware(c.update_emailed_at) >= UPDATE_EMAIL_INTERVAL):
+        from app.services.digest import unsubscribe_links
+
         link = f"{get_settings().frontend_url}/contests/{c.id}"
-        for u in await db.scalars(select(User).where(User.id.in_(list(direct)), User.is_active.is_(True))):
+        sent = False
+        for u in await db.scalars(select(User).where(User.id.in_(list(direct)), User.is_active.is_(True),
+                                                     User.email_verified.is_(True))):
             if email_enabled(u, "contest_updated"):
+                _, headers = unsubscribe_links(u, "contest_updated")
                 background.add_task(send_template, u.email, "contest_updated", u.locale or "tr", link,
-                                    params={"contest": c.title, "changes": changes})
+                                    params={"contest": c.title, "changes": changes}, headers=headers)
+                sent = True
+        if sent:
+            c.update_emailed_at = now
+            await db.commit()
     return await contest_out(db, await _contest(db, c.id), user)
 
 
@@ -446,12 +459,15 @@ async def _voter(db: AsyncSession, c: Contest, user: User | None, token: str | N
     """Giriş yapmış kullanıcı e-postasıyla, misafir ise doğrulanmış kod token'ıyla tanınır. Bir e-posta = bir seçmen."""
     if user:
         email = normalize_email(user.email)
+        if create and not user.email_verified:
+            # Doğrulanmamış e-postayla açılan hesaplar oy çoğaltmak için kullanılamasın
+            raise AppError(403, "email_not_verified_vote")
         voter = await db.scalar(select(PublicVoter).where(PublicVoter.contest_id == c.id, PublicVoter.email_normalized == email))
         if not voter and create:
-            voter = PublicVoter(contest_id=c.id, email_normalized=email, user_id=user.id,
+            await insert_ignore(db, PublicVoter, id=uuid.uuid4(), contest_id=c.id, email_normalized=email, user_id=user.id,
                                 ip_hash=hash_ip(client_ip(request)) if request else None)
-            db.add(voter)
-            await db.flush()
+            voter = await db.scalar(select(PublicVoter).where(PublicVoter.contest_id == c.id,
+                                                              PublicVoter.email_normalized == email))
         return voter
     if token:
         voter_id = read_voter_token(token, c.id)
@@ -531,13 +547,10 @@ async def score_entry(contest_id: uuid.UUID, entry_id: uuid.UUID, body: ScoreIn,
     if e.user_id == user.id:
         raise AppError(403, "cannot_vote_own")
     note = (body.note or "").strip() or None
-    existing = await db.get(JuryScore, (e.id, judge.id))
-    if existing:
-        existing.score = body.score
-        if "note" in body.model_fields_set:
-            existing.note = note
-    else:
-        db.add(JuryScore(entry_id=e.id, judge_id=judge.id, score=body.score, note=note))
+    # Tek ifadede ekle-ya da-güncelle: aynı anda gelen iki kayıt 500 vermez. Not yalnız gönderildiyse değişir.
+    update = ["score", "updated_at"] + (["note"] if "note" in body.model_fields_set else [])
+    await upsert(db, JuryScore, ["entry_id", "judge_id"], update=update,
+                 entry_id=e.id, judge_id=judge.id, score=body.score, note=note, updated_at=utcnow())
     await db.commit()
     return Response(status_code=204)
 
@@ -590,8 +603,9 @@ async def verify_vote_code(contest_id: uuid.UUID, body: VoteVerifyIn, request: R
     row.used_at = utcnow()
     voter = await db.scalar(select(PublicVoter).where(PublicVoter.contest_id == c.id, PublicVoter.email_normalized == email))
     if not voter:
-        voter = PublicVoter(contest_id=c.id, email_normalized=email, ip_hash=hash_ip(client_ip(request)))
-        db.add(voter)
+        await insert_ignore(db, PublicVoter, id=uuid.uuid4(), contest_id=c.id, email_normalized=email,
+                            ip_hash=hash_ip(client_ip(request)))
+        voter = await db.scalar(select(PublicVoter).where(PublicVoter.contest_id == c.id, PublicVoter.email_normalized == email))
     await db.commit()
     return {"voter_token": voter_token(voter.id, c.id, c.voting_end), "expires_at": c.voting_end}
 
@@ -609,11 +623,8 @@ async def vote(contest_id: uuid.UUID, body: StarsIn, request: Request, x_voter_t
         raise AppError(404, "not_found")
     if entry.user_id == voter.user_id or normalize_email(entry.user.email) == voter.email_normalized:
         raise AppError(403, "cannot_vote_own")
-    existing = await db.get(PublicVote, (voter.id, entry.id))
-    if existing:
-        existing.stars = body.stars
-    else:
-        db.add(PublicVote(voter_id=voter.id, entry_id=entry.id, stars=body.stars))
+    await upsert(db, PublicVote, ["voter_id", "entry_id"], voter_id=voter.id, entry_id=entry.id, stars=body.stars,
+                 updated_at=utcnow())
     await db.commit()
     return Response(status_code=204)
 

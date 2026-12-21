@@ -10,7 +10,8 @@ from PIL import Image, ImageOps
 from app.core.config import Settings
 
 pillow_heif.register_heif_opener()
-Image.MAX_IMAGE_PIXELS = 200_000_000  # ~200 MP üstü decompression-bomb koruması
+MAX_PIXELS = 100_000_000  # 100 MP: üstü reddedilir (decompression-bomb koruması; piksel verisi hiç açılmaz)
+Image.MAX_IMAGE_PIXELS = MAX_PIXELS
 
 ALLOWED_FORMATS = {"JPEG", "MPO", "PNG", "WEBP", "HEIF"}
 ANALYSIS_EDGE = 1024
@@ -68,7 +69,17 @@ def analyze_image(data: bytes, s: Settings) -> tuple[QualityReport, Image.Image 
         report.codes.append("file_too_small")
 
     try:
-        img = Image.open(io.BytesIO(data))
+        img = Image.open(io.BytesIO(data))  # yalnız başlık okunur; piksel verisi load() ile açılır
+    except Image.DecompressionBombError:
+        report.codes.append("image_too_large_pixels")
+        return report, None
+    except Exception:
+        report.codes.append("corrupt_image")
+        return report, None
+    if img.size[0] * img.size[1] > MAX_PIXELS:
+        report.codes.append("image_too_large_pixels")
+        return report, None
+    try:
         img.load()
     except Exception:
         report.codes.append("corrupt_image")

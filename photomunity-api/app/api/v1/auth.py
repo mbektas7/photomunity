@@ -6,7 +6,8 @@ from typing import Literal
 
 import jwt
 from fastapi import APIRouter, BackgroundTasks, Depends, Response
-from sqlalchemy import select, update
+from sqlalchemy import delete, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -18,7 +19,9 @@ from app.core.security import (
     as_aware, create_access_token, create_refresh_token, decode_token, hash_password, hash_token,
     new_opaque_token, utcnow, verify_password,
 )
-from app.models import AuthIdentity, AuthProvider, OneTimeToken, Photo, RefreshSession, TokenPurpose, User
+from app.models import (
+    AuthIdentity, AuthProvider, Conversation, Message, OneTimeToken, Photo, RefreshSession, TokenPurpose, User,
+)
 from app.schemas import (
     AuthResponse, ChangePasswordIn, EmailIn, LoginIn, MeOut, OAuthIn, RefreshIn, RegisterIn, ResetPasswordIn,
     TokenIn, TokenPair,
@@ -30,6 +33,8 @@ from app.services.oauth import OAuthError, verify_id_token
 from app.services.ratelimit import rate_limit
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+# Rotasyondan sonraki bu süre içinde eski refresh token tekrar gelirse tüm oturumlar kapatılmaz (eşzamanlı yenileme)
+REFRESH_REUSE_GRACE = timedelta(seconds=60)
 
 
 async def issue_tokens(db: AsyncSession, user: User) -> TokenPair:
@@ -86,7 +91,13 @@ async def register(body: RegisterIn, background: BackgroundTasks, db: AsyncSessi
     user = User(id=uuid.uuid4(), email=email, username=body.username, display_name=body.display_name,
                 locale=body.locale, specialties=[])
     db.add(user)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:
+        # Çift gönderim: aynı anda gelen ikinci istek normal "zaten kayıtlı" hatasını alır, 500 değil
+        await db.rollback()
+        taken_email = await db.scalar(select(User.id).where(User.email == email))
+        raise AppError(409, "email_taken" if taken_email else "username_taken")
     db.add(AuthIdentity(user_id=user.id, provider=AuthProvider.email, provider_uid=email,
                         password_hash=hash_password(body.password)))
     link = await _one_time_link(db, user, TokenPurpose.verify_email, 48, "verify-email")
@@ -118,7 +129,16 @@ async def oauth_login(provider: Literal["google", "apple"], body: OAuthIn, db: A
         profile = await run_in_threadpool(verify_id_token, provider, body.id_token)
     except OAuthError:
         raise AppError(401, "invalid_oauth_token")
+    try:
+        return await _oauth_sign_in(db, provider, body, profile)
+    except IntegrityError:
+        # Çift gönderim (aynı anda iki istek): ilki hesabı/kimliği oluşturdu; geri alıp bir kez daha denenir,
+        # ikinci deneme mevcut kimlikle normal giriş yapar
+        await db.rollback()
+        return await _oauth_sign_in(db, provider, body, profile)
 
+
+async def _oauth_sign_in(db: AsyncSession, provider: str, body: OAuthIn, profile) -> AuthResponse:
     prov = AuthProvider(provider)
     ident = await db.scalar(select(AuthIdentity).where(AuthIdentity.provider == prov,
                                                        AuthIdentity.provider_uid == profile.sub))
@@ -141,10 +161,18 @@ async def oauth_login(provider: Literal["google", "apple"], body: OAuthIn, db: A
             db.add(user)
             await db.flush()
             is_new = True
-        elif profile.email_verified:
+        elif not user.email_verified:
+            # Hesap ele geçirme önlemi: e-postası doğrulanmamış hesabı başkası (ör. saldırgan) önceden şifreyle
+            # açmış olabilir. E-postanın sahibi sağlayıcıda doğrulandığı için şifreli giriş kaldırılır ve açık
+            # oturumlar kapatılır; gerçek sahip isterse "şifremi unuttum" ile yeni şifre belirler.
+            await db.execute(delete(AuthIdentity).where(AuthIdentity.user_id == user.id,
+                                                        AuthIdentity.provider == AuthProvider.email))
+            # Oturumlar silinir (iptal değil): eski token'ın tekrar gelmesi yeni sahibin oturumlarını düşürmesin
+            await db.execute(delete(RefreshSession).where(RefreshSession.user_id == user.id))
             user.email_verified = True
         ident = AuthIdentity(user_id=user.id, provider=prov, provider_uid=profile.sub)
         db.add(ident)
+        await db.flush()
 
     if not user or not user.is_active:
         raise AppError(403, "account_disabled")
@@ -169,6 +197,17 @@ async def refresh(body: RefreshIn, db: AsyncSession = Depends(get_db)):
     if not session:
         raise AppError(401, "invalid_token")
     if session.revoked:
+        rotated_at = as_aware(session.rotated_at) if session.rotated_at else None
+        if rotated_at and utcnow() - rotated_at <= REFRESH_REUSE_GRACE:
+            # Az önce yenilenmiş token tekrar geldi: büyük olasılıkla aynı istemcinin eşzamanlı iki yenilemesi
+            # (iki sekme) ya da yanıtı kaybolmuş bir yenileme. Hırsızlık sayılmaz; kullanıcı oturumdan
+            # düşmesin diye yeni bir çift verilir (kısa yeniden kullanım aralığı), diğer oturumlar açık kalır.
+            user = await db.get(User, session.user_id)
+            if not user or not user.is_active or as_aware(session.expires_at) < utcnow():
+                raise AppError(401, "invalid_token")
+            tokens = await issue_tokens(db, user)
+            await db.commit()
+            return tokens
         # Kullanılmış bir refresh token tekrar geldi: çalınmış olabilir, tüm oturumları kapat
         await _revoke_all(db, session.user_id)
         await db.commit()
@@ -178,7 +217,7 @@ async def refresh(body: RefreshIn, db: AsyncSession = Depends(get_db)):
     user = await db.get(User, session.user_id)
     if not user or not user.is_active:
         raise AppError(401, "invalid_token")
-    session.revoked = True  # rotasyon
+    session.revoked, session.rotated_at = True, utcnow()  # rotasyon
     tokens = await issue_tokens(db, user)
     await db.commit()
     return tokens
@@ -269,6 +308,12 @@ async def delete_account(background: BackgroundTasks, user: User = Depends(get_c
     photos = (await db.execute(select(Photo.original_key, Photo.variants).where(Photo.user_id == user.id))).all()
     keys = [orig for orig, _ in photos] + [v["key"] for _, variants in photos for v in (variants or {}).values()]
     keys += [k for k in (user.avatar_key, user.cover_key) if k]
+    # Sohbet görselleri: kişinin gönderdikleri (birebir ve grup) ile birebir sohbetlerindeki tüm mesajlar
+    # (sohbet hesapla birlikte silinir). Satırlar cascade ile gider; depolamadaki nesneler burada temizlenir.
+    convs = select(Conversation.id).where(or_(Conversation.user_low_id == user.id, Conversation.user_high_id == user.id))
+    keys += [img["key"] for (img,) in (await db.execute(select(Message.image).where(
+        or_(Message.sender_id == user.id, Message.conversation_id.in_(convs))))).all()
+        if isinstance(img, dict) and img.get("key")]
     # Apple ile giriş: Apple'daki yetki de iptal edilir (App Store 5.1.1(v)); belirteç yoksa yalnız log'a düşer
     apple_tokens = [plain for (tok,) in (await db.execute(
         select(AuthIdentity.provider_token).where(AuthIdentity.user_id == user.id,

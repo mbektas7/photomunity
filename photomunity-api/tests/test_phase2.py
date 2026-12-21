@@ -7,7 +7,7 @@ import app.api.v1.communities as communities_api
 import app.api.v1.contests as contests_api
 import app.services.contests as contest_service
 import app.worker as worker
-from tests.test_api import register
+from tests.test_api import register, verify_emails
 from tests.test_phase1_complete import notifications, upload_photo
 
 pytestmark = pytest.mark.asyncio
@@ -35,8 +35,8 @@ def clock(monkeypatch):
 def outbox(monkeypatch):
     sent = []
 
-    async def capture(to, template, locale, link=None, code=None, params=None):
-        sent.append({"to": to, "template": template, "link": link, "code": code, "params": params})
+    async def capture(to, template, locale, link=None, code=None, params=None, headers=None):
+        sent.append({"to": to, "template": template, "link": link, "code": code, "params": params, "headers": headers})
 
     monkeypatch.setattr(contests_api, "send_template", capture)
     monkeypatch.setattr(communities_api, "send_template", capture)
@@ -303,7 +303,10 @@ async def test_public_voting_with_email_codes_and_bayesian_ranking(client, fake_
     g2 = await guest("zeynep@example.com")
     await client.post(f"/contests/{cid}/votes", headers=g2, json={"entry_id": e1, "stars": 5})
 
-    # Giriş yapmış kullanıcı da oy verir; kendi karesine veremez
+    # Giriş yapmış kullanıcı da oy verir (e-postası doğrulanmışsa); kendi karesine veremez
+    r = await client.post(f"/contests/{cid}/votes", headers=h3, json={"entry_id": e1, "stars": 4})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "email_not_verified_vote"
+    await verify_emails()
     await client.post(f"/contests/{cid}/votes", headers=h3, json={"entry_id": e1, "stars": 4})
     await client.post(f"/contests/{cid}/votes", headers=h3, json={"entry_id": e2, "stars": 2})
     assert (await client.post(f"/contests/{cid}/votes", headers=h3, json={"entry_id": e3, "stars": 5})).json()["error"]["code"] == "cannot_vote_own"

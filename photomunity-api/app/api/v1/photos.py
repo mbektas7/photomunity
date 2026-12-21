@@ -7,11 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from starlette.concurrency import run_in_threadpool
 
-from app.api.deps import can_view_photos, get_current_user, get_optional_user, not_blocked
+from app.api.deps import can_view_photos, get_current_user, get_optional_user, is_blocked, not_blocked
 from app.core.config import get_settings
-from app.core.database import get_db
+from app.core.database import get_db, insert_ignore
 from app.core.errors import AppError, request_locale
 from app.core.messages import translate
+from app.core.security import utcnow
 from app.models import Comment, Contest, ContestEntry, Critique, Follow, Like, Photo, PhotoExif, PhotoStatus, User
 from app.schemas import (
     ALLOWED_CONTENT_TYPES, AwardOut, CommentPreview, ExifOut, ExifSummary, ImageVariant, LocationIn, PhotoCard, PhotoDetail, PhotoMetaIn, PhotoPage,
@@ -100,6 +101,9 @@ async def _visible(db: AsyncSession, photo: Photo, viewer: User | None) -> Photo
     if not is_owner:
         if photo.status != PhotoStatus.published or photo.hidden or not photo.user.is_active:
             raise AppError(404, "not_found")
+        # Engellenen / engelleyen kişinin karesi yokmuş gibi davranılır
+        if viewer is not None and await is_blocked(db, viewer.id, photo.user_id):
+            raise AppError(404, "not_found")
         if not await can_view_photos(db, viewer, photo.user):
             raise AppError(403, "private_profile")
     return photo
@@ -151,7 +155,7 @@ async def complete_upload(photo_id: uuid.UUID, body: PhotoMetaIn, request: Reque
         photo.license = user.default_license or "all_rights"
     if body.downloads_disabled is None:
         photo.downloads_disabled = bool(user.default_downloads_disabled)
-    photo.status = PhotoStatus.processing
+    photo.status, photo.processing_at = PhotoStatus.processing, utcnow()
     set_search_text(photo, photo.user, photo.exif)
     await db.commit()
 
@@ -289,9 +293,8 @@ async def delete_photo(photo_id: uuid.UUID, background: BackgroundTasks, user: U
 async def like(photo_id: uuid.UUID, background: BackgroundTasks, user: User = Depends(get_current_user),
                db: AsyncSession = Depends(get_db)):
     photo = await _visible(db, await _load(db, photo_id), user)
-    exists = await db.scalar(select(Like.photo_id).where(Like.user_id == user.id, Like.photo_id == photo.id))
-    if not exists:
-        db.add(Like(user_id=user.id, photo_id=photo.id))
+    # Çift dokunuşta iki istek aynı anda gelebilir: ON CONFLICT DO NOTHING ile 500 yerine sessizce atlanır
+    if await insert_ignore(db, Like, user_id=user.id, photo_id=photo.id):
         n = await notify(db, user_id=photo.user_id, type="photo_liked", actor_id=user.id, photo_id=photo.id, dedupe=True)
         await db.commit()
         if n:
@@ -323,7 +326,7 @@ async def feed(before: datetime | None = None, limit: int = Query(20, le=50),
                user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Kendi paylaşımları + takip edilenlerin paylaşımları (kapalı profiller de takipçiye görünür)."""
     followees = select(Follow.followee_id).where(Follow.follower_id == user.id)
-    q = _published().where(or_(Photo.user_id == user.id, Photo.user_id.in_(followees)))
+    q = _published().where(or_(Photo.user_id == user.id, Photo.user_id.in_(followees)), *not_blocked(Photo.user_id, user))
     photos = list(await db.scalars(_paged(q, before, limit)))
     return _page(await _cards(db, photos, user), limit)
 

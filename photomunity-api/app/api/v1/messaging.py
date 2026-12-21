@@ -12,7 +12,7 @@ from app.api.deps import get_current_user
 from app.api.v1.photos import _cards
 from app.core import database
 from app.core.config import get_settings
-from app.core.database import get_db
+from app.core.database import get_db, insert_ignore, upsert
 from app.core.errors import AppError, request_locale
 from app.core.security import as_aware, decode_token, utcnow
 from app.models import Block, Conversation, ConversationRead, Message, MessageReaction, Photo, PhotoStatus, Report, User
@@ -136,6 +136,19 @@ async def _unread(db: AsyncSession, c: Conversation, user_id: uuid.UUID) -> int:
     return await db.scalar(q) or 0
 
 
+async def _unread_counts(db: AsyncSession, cids: list[uuid.UUID], user_id: uuid.UUID) -> dict[uuid.UUID, int]:
+    """_unread'in toplu hâli: sohbet başına okunmamış sayısı, tek gruplu sorguda (sık yoklanan uçlar için)."""
+    if not cids:
+        return {}
+    read = and_(ConversationRead.conversation_id == Message.conversation_id, ConversationRead.user_id == user_id)
+    q = (select(Message.conversation_id, func.count()).select_from(Message).outerjoin(ConversationRead, read)
+         .where(Message.conversation_id.in_(cids), Message.sender_id != user_id, Message.deleted_at.is_(None),
+                or_(Message.system.is_(None), Message.system["code"].as_string().not_in(PIN_CODES)),
+                or_(ConversationRead.last_read_at.is_(None), Message.created_at > ConversationRead.last_read_at))
+         .group_by(Message.conversation_id))
+    return dict((await db.execute(q)).all())
+
+
 async def pinned_outs(db: AsyncSession, owners: list, viewer: User,
                       visible_from: dict[uuid.UUID, datetime | None] | None = None) -> dict[uuid.UUID, PinnedOut]:
     """Sohbet/grup satırlarının sabitlenmiş mesajları, toplu sorgularla: {satır id: PinnedOut}. Silinmiş mesaj,
@@ -191,6 +204,33 @@ async def _conversation_out(db: AsyncSession, c: Conversation, user: User, pinne
     )
 
 
+async def _conversation_outs(db: AsyncSession, rows: list[Conversation], user: User, pins: dict) -> list[ConversationOut]:
+    """Sohbet listesi için _conversation_out'un toplu hâli: karşı taraflar, son mesajlar, okunmamış sayıları ve
+    okundu bilgileri sohbet sayısından bağımsız, sabit sayıda sorguyla yüklenir."""
+    if not rows:
+        return []
+    cids = [c.id for c in rows]
+    others = {u.id: u for u in await db.scalars(select(User).where(User.id.in_({c.other(user.id) for c in rows})))}
+    rn = func.row_number().over(partition_by=Message.conversation_id, order_by=Message.created_at.desc()).label("rn")
+    sub = select(Message.id, rn).where(Message.conversation_id.in_(cids), Message.deleted_at.is_(None)).subquery()
+    lasts = list(await db.scalars(select(Message).where(Message.id.in_(select(sub.c.id).where(sub.c.rn == 1)))
+                                  .options(selectinload(Message.photo))))
+    last_outs = {m.conversation_id: o for m, o in zip(lasts, await _message_outs(db, lasts, user))}
+    unread = await _unread_counts(db, cids, user.id)
+    reads = {(r.conversation_id, r.user_id): r.last_read_at for r in await db.scalars(
+        select(ConversationRead).where(ConversationRead.conversation_id.in_(cids), ConversationRead.user_id != user.id))}
+    out = []
+    for c in rows:
+        other = others[c.other(user.id)]
+        out.append(ConversationOut(
+            id=c.id, other=UserCard.model_validate(other), status=c.status,
+            is_request_to_me=c.status == "request" and c.requested_by != user.id,
+            last_message=last_outs.get(c.id), unread=unread.get(c.id, 0), last_message_at=c.last_message_at,
+            other_last_read_at=reads.get((c.id, other.id)), pinned=pins.get(c.id),
+        ))
+    return out
+
+
 def _visible_to(user_id: uuid.UUID):
     blocked = select(Block.blocked_id).where(Block.blocker_id == user_id)
     blockers = select(Block.blocker_id).where(Block.blocked_id == user_id)
@@ -211,14 +251,16 @@ async def list_conversations(folder: str = Query("inbox", pattern="^(inbox|reque
         q = q.where(or_(Conversation.status == "accepted", Conversation.requested_by == user.id))
     rows = list(await db.scalars(q.order_by(Conversation.last_message_at.desc()).limit(limit)))
     pins = await pinned_outs(db, rows, user)
-    return [await _conversation_out(db, c, user, pinned=pins.get(c.id)) for c in rows]
+    return await _conversation_outs(db, rows, user, pins)
 
 
 @router.get("/messages/unread-count")
 async def unread_count(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     inbox = requests = 0
-    for c in await db.scalars(select(Conversation).where(_visible_to(user.id), Conversation.status != "declined")):
-        n = await _unread(db, c, user.id)
+    convs = list(await db.scalars(select(Conversation).where(_visible_to(user.id), Conversation.status != "declined")))
+    counts = await _unread_counts(db, [c.id for c in convs], user.id)
+    for c in convs:
+        n = counts.get(c.id, 0)
         if c.status == "request" and c.requested_by != user.id:
             requests += 1 if n else 0
         else:
@@ -444,11 +486,9 @@ async def set_reaction(db: AsyncSession, m: Message, user_id: uuid.UUID, emoji: 
     if emoji is None:
         await db.execute(delete(MessageReaction).where(MessageReaction.message_id == m.id, MessageReaction.user_id == user_id))
     else:
-        row = await db.get(MessageReaction, (m.id, user_id))
-        if row:
-            row.emoji = emoji
-        else:
-            db.add(MessageReaction(message_id=m.id, user_id=user_id, emoji=emoji))
+        # Tek ifadede ekle-ya da-değiştir: hızlı art arda dokunuşlar benzersizlik hatası vermez
+        await upsert(db, MessageReaction, ["message_id", "user_id"], update=["emoji"],
+                     message_id=m.id, user_id=user_id, emoji=emoji)
     await db.commit()
 
 
@@ -653,8 +693,7 @@ async def block(username: str, user: User = Depends(get_current_user), db: Async
     target = await db.scalar(select(User).where(User.username == username.lower()))
     if not target or target.id == user.id:
         raise AppError(404, "not_found")
-    if not await db.get(Block, (user.id, target.id)):
-        db.add(Block(blocker_id=user.id, blocked_id=target.id))
+    await insert_ignore(db, Block, blocker_id=user.id, blocked_id=target.id)
     # Engelleme karşılıklı takibi de kaldırır
     await db.execute(delete(Follow).where(or_(and_(Follow.follower_id == user.id, Follow.followee_id == target.id),
                                               and_(Follow.follower_id == target.id, Follow.followee_id == user.id))))

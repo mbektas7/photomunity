@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 from app.api.deps import get_current_user, get_optional_user, is_following, not_blocked, owner_visible
 from app.api.v1.comments import _blocked
 from app.api.v1.photos import _cards, _load, _visible
-from app.core.database import get_db
+from app.core.database import get_db, insert_ignore
 from app.core.errors import AppError
 from app.models import Critique, CritiqueHelpful, Photo, PhotoStatus, User
 from app.schemas import CritiqueAverages, CritiqueIn, CritiqueList, CritiqueOut, PhotoPage, UserCard
@@ -152,9 +152,8 @@ async def mark_helpful(critique_id: uuid.UUID, user: User = Depends(get_current_
         raise AppError(403, "cannot_mark_own")
     if await _blocked(db, user.id, c.user_id):
         raise AppError(403, "forbidden")
-    if not await db.get(CritiqueHelpful, (c.id, user.id)):
-        db.add(CritiqueHelpful(critique_id=c.id, user_id=user.id))
-        await db.commit()
+    await insert_ignore(db, CritiqueHelpful, critique_id=c.id, user_id=user.id)
+    await db.commit()
     return Response(status_code=204)
 
 

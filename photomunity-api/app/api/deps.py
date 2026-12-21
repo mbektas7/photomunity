@@ -3,7 +3,7 @@ import uuid
 import jwt
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -57,6 +57,12 @@ def not_blocked(user_col, viewer: User | None) -> list:
         return []
     return [user_col.not_in(select(Block.blocked_id).where(Block.blocker_id == viewer.id)),
             user_col.not_in(select(Block.blocker_id).where(Block.blocked_id == viewer.id))]
+
+
+async def is_blocked(db: AsyncSession, a: uuid.UUID, b: uuid.UUID) -> bool:
+    """İki kişiden biri diğerini engellediyse True."""
+    return bool(await db.scalar(select(Block.blocker_id).where(or_(
+        and_(Block.blocker_id == a, Block.blocked_id == b), and_(Block.blocker_id == b, Block.blocked_id == a)))))
 
 
 def owner_visible(viewer: User | None) -> list:

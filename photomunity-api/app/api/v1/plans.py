@@ -11,7 +11,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, not_blocked, owner_visible
-from app.core.database import get_db
+from app.core.database import get_db, insert_ignore
 from app.core.errors import AppError
 from app.core.security import as_aware
 from app.models import Follow, PlanJoin, ShootPlan, User
@@ -226,13 +226,15 @@ async def join_plan(plan_id: uuid.UUID, background: BackgroundTasks, user: User 
             raise AppError(409, "plan_past")
         j = PlanJoin(plan_id=p.id, user_id=user.id)
         svc.preset_join_reminders(j, p)
-        db.add(j)
-        labels = svc._labels(p)
-        n = await notify(db, user_id=owner.id, type="plan_join", actor_id=user.id,
-                         data={"plan_id": str(p.id), **labels, "place": p.place_name or ""})
-        await db.commit()
-        if n:
-            background.add_task(deliver, [n.id])
+        # Eşzamanlı çift istekte ikinci ekleme sessizce atlanır (bildirim de bir kez gider)
+        if await insert_ignore(db, PlanJoin, plan_id=p.id, user_id=user.id,
+                               reminded_day_at=j.reminded_day_at, reminded_hour_at=j.reminded_hour_at):
+            labels = svc._labels(p)
+            n = await notify(db, user_id=owner.id, type="plan_join", actor_id=user.id,
+                             data={"plan_id": str(p.id), **labels, "place": p.place_name or ""})
+            await db.commit()
+            if n:
+                background.add_task(deliver, [n.id])
     return (await _shared_outs(db, [(p, owner)], user))[0]
 
 

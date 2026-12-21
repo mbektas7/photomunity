@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.core.config import get_settings
-from app.core.database import get_db
+from app.core.database import get_db, insert_ignore
 from app.core.errors import AppError
 from app.models import Comment, Message, Photo, Report, ReportReason, User
 from app.schemas import ReportIn, ReportOut, ResolveReportIn
@@ -70,15 +70,19 @@ async def create_report(body: ReportIn, background: BackgroundTasks, user: User 
     if await db.scalar(select(Report.id).where(Report.reporter_id == user.id, Report.target_type == body.target_type,
                                                Report.target_id == body.target_id)):
         raise AppError(409, "already_reported")
-    report = Report(reporter_id=user.id, target_type=body.target_type, target_id=body.target_id,
-                    reason=ReportReason(body.reason), note=body.note)
-    db.add(report)
-    await db.flush()
+    report_id = uuid.uuid4()
+    # Çift gönderimde ikinci istek benzersizlik hatasına (500) düşmez, "zaten bildirdin" alır
+    if not await insert_ignore(db, Report, id=report_id, reporter_id=user.id, target_type=body.target_type,
+                               target_id=body.target_id, reason=ReportReason(body.reason), note=body.note, status="open"):
+        raise AppError(409, "already_reported")
+    report = await db.get(Report, report_id)
 
-    # Yeterince farklı kişi şikayet ettiyse fotoğraf yönetici incelemesine kadar gizlenir
+    # Yeterince farklı kişi şikayet ettiyse fotoğraf yönetici incelemesine kadar gizlenir. Yalnız e-postası
+    # doğrulanmış, etkin hesapların şikâyetleri sayılır (sahte hesaplarla toplu gizletmeyi zorlaştırır).
     if body.target_type == "photo":
-        count = await db.scalar(select(func.count(func.distinct(Report.reporter_id))).where(
-            Report.target_type == "photo", Report.target_id == body.target_id, Report.status == "open"))
+        count = await db.scalar(select(func.count(func.distinct(Report.reporter_id))).join(User, User.id == Report.reporter_id).where(
+            Report.target_type == "photo", Report.target_id == body.target_id, Report.status == "open",
+            User.email_verified.is_(True), User.is_active.is_(True)))
         if count >= get_settings().report_auto_hide_threshold:
             target.hidden = True
     # Site yöneticilerine uygulama içi bildirim + push (e-posta özeti worker'da, en fazla 10 dakikada bir)
@@ -108,6 +112,19 @@ async def list_reports(status: str = Query("open"), limit: int = Query(100, le=5
     return [ReportOut.model_validate(r) for r in rows]
 
 
+async def _responsible_user(db: AsyncSession, target_type: str, target_id: uuid.UUID) -> uuid.UUID | None:
+    """Şikâyet hedefinden sorumlu kişi: kullanıcının kendisi ya da içeriğin yazarı / sahibi / kurucusu."""
+    from app.models import ChatGroup, Community, CommunityEvent, Critique
+
+    if target_type == "user":
+        return target_id
+    model, attr = {"photo": (Photo, "user_id"), "comment": (Comment, "user_id"), "message": (Message, "sender_id"),
+                   "critique": (Critique, "user_id"), "community": (Community, "owner_id"),
+                   "group": (ChatGroup, "created_by"), "event": (CommunityEvent, "created_by")}.get(target_type, (None, None))
+    target = await db.get(model, target_id) if model else None
+    return getattr(target, attr) if target else None
+
+
 @router.post("/admin/reports/{report_id}/resolve", status_code=204)
 async def resolve_report(report_id: uuid.UUID, body: ResolveReportIn, _: User = Depends(require_admin),
                          db: AsyncSession = Depends(get_db)):
@@ -119,19 +136,11 @@ async def resolve_report(report_id: uuid.UUID, body: ResolveReportIn, _: User = 
         if photo:
             photo.hidden = True
     elif body.action == "disable_user":
-        user_id = report.target_id
-        if report.target_type == "photo":
-            photo = await db.get(Photo, report.target_id)
-            user_id = photo.user_id if photo else None
-        elif report.target_type == "comment":  # yorum / mesaj şikayetinde hedef kimliği içeriğin kendisidir, yazarı bulunur
-            comment = await db.get(Comment, report.target_id)
-            user_id = comment.user_id if comment else None
-        elif report.target_type == "message":
-            message = await db.get(Message, report.target_id)
-            user_id = message.sender_id if message else None
+        user_id = await _responsible_user(db, report.target_type, report.target_id)
         target = await db.get(User, user_id) if user_id else None
-        if target:
-            target.is_active = False
+        if not target:
+            raise AppError(422, "no_author")
+        target.is_active = False
     elif body.action == "dismiss" and report.target_type == "photo":
         # Otomatik gizlenmiş fotoğraf şikayetler reddedilince geri açılır
         photo = await db.get(Photo, report.target_id)

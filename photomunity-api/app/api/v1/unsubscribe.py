@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.errors import AppError
 from app.models import User
-from app.services.digest import set_digest_pref, user_id_from_token
+from app.services.digest import set_email_pref, unsubscribe_target
 
 router = APIRouter(tags=["email"])
 
@@ -16,11 +16,11 @@ class UnsubscribeIn(BaseModel):
 
 
 async def _unsubscribe(db: AsyncSession, token: str) -> None:
-    uid = user_id_from_token(token)
-    user = await db.get(User, uid) if uid else None
+    target = unsubscribe_target(token)
+    user = await db.get(User, target[0]) if target else None
     if not user:
         raise AppError(400, "invalid_link")
-    set_digest_pref(user, False)
+    set_email_pref(user, target[1], False)
     await db.commit()
 
 

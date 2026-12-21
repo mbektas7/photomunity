@@ -27,6 +27,8 @@ log = logging.getLogger("photomunity.digest")
 
 PREF = "weekly_digest"
 UNSUBSCRIBE_TYPE = "unsubscribe"
+# Abonelikten çıkma bağlantısı olan e-posta listeleri (notification_prefs["email"] anahtarları)
+UNSUBSCRIBE_LISTS = (PREF, "contest_updated")
 
 
 def iso_week(now: datetime) -> str:
@@ -35,34 +37,44 @@ def iso_week(now: datetime) -> str:
 
 
 # ---------------------------------------------------------------- abonelikten çıkma
-def unsubscribe_token(user_id: uuid.UUID) -> str:
+def unsubscribe_token(user_id: uuid.UUID, list_: str = PREF) -> str:
     """İmzalı, süresiz (JWT_SECRET ile) abonelikten çıkma belirteci."""
-    return _encode({"sub": str(user_id), "type": UNSUBSCRIBE_TYPE, "list": PREF})
+    return _encode({"sub": str(user_id), "type": UNSUBSCRIBE_TYPE, "list": list_})
 
 
-def user_id_from_token(token: str) -> uuid.UUID | None:
+def unsubscribe_target(token: str) -> tuple[uuid.UUID, str] | None:
+    """(kullanıcı id, liste) ya da geçersizse None."""
     try:
         payload = decode_token(token, UNSUBSCRIBE_TYPE)
-        if payload.get("list") != PREF:
+        if payload.get("list") not in UNSUBSCRIBE_LISTS:
             return None
-        return uuid.UUID(payload["sub"])
+        return uuid.UUID(payload["sub"]), payload["list"]
     except (jwt.PyJWTError, ValueError, KeyError, TypeError):
         return None
 
 
-def set_digest_pref(user: User, enabled: bool) -> None:
+def user_id_from_token(token: str) -> uuid.UUID | None:
+    target = unsubscribe_target(token)
+    return target[0] if target and target[1] == PREF else None
+
+
+def set_email_pref(user: User, list_: str, enabled: bool) -> None:
     prefs = dict(user.notification_prefs or {})
-    prefs["email"] = {**prefs.get("email", {}), PREF: enabled}
+    prefs["email"] = {**prefs.get("email", {}), list_: enabled}
     user.notification_prefs = prefs
+
+
+def set_digest_pref(user: User, enabled: bool) -> None:
+    set_email_pref(user, PREF, enabled)
 
 
 def _lang(user: User) -> str:
     return "en" if (user.locale or "tr").startswith("en") else "tr"
 
 
-def unsubscribe_links(user: User) -> tuple[str, dict[str, str]]:
+def unsubscribe_links(user: User, list_: str = PREF) -> tuple[str, dict[str, str]]:
     s = get_settings()
-    token = unsubscribe_token(user.id)
+    token = unsubscribe_token(user.id, list_)
     web = f"{s.frontend_url.rstrip('/')}/{_lang(user)}/unsubscribe?token={token}"
     if s.api_public_url:
         one_click = f"{s.api_public_url.rstrip('/')}/email/unsubscribe/one-click?token={token}"
