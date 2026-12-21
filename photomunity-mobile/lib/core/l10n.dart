@@ -1,13 +1,26 @@
 import 'package:flutter/widgets.dart';
 
 /// Basit TR/EN çeviri tablosu. Anahtarlar web'deki messages/*.json ile aynı adlandırmayı izler.
+/// Yüzde: Türkçede işaret önde (%12), İngilizcede sonda (12%).
+String pct(Object value) => L10n.lastLanguage == 'tr' ? '%$value' : '$value%';
+
+/// [pct] ile aynı; yerelde `pct` adında değişken olan yerler için.
+String l10nPct(Object value) => pct(value);
+
 class L10n {
   L10n(this.locale);
   final Locale locale;
 
   static const supported = [Locale('tr'), Locale('en')];
 
-  static L10n of(BuildContext context) => L10n(Localizations.localeOf(context));
+  static L10n of(BuildContext context) {
+    final l = Localizations.localeOf(context);
+    lastLanguage = l.languageCode;
+    return L10n(l);
+  }
+
+  /// En son kullanılan dil (bağlamsız biçimlendirme yardımcıları için, ör. [pct]).
+  static String lastLanguage = 'tr';
 
   String call(String key, [Map<String, Object> args = const {}]) {
     final table = _strings[locale.languageCode] ?? _strings['tr']!;

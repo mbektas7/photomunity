@@ -77,7 +77,7 @@ class SkyHubScreen extends ConsumerWidget {
     final score = nightScore(plan, cloud: tonightWx?.cloud);
     final plans = ref.watch(plansProvider('upcoming')).asData?.value;
     final verdict = t('sky.score_${score.score >= 80 ? 'great' : score.verdict}');
-    final moonText = '${t('planner.phase.${moonPhaseKey(plan.phase)}')} %${(plan.illumination * 100).round()}';
+    final moonText = '${t('planner.phase.${moonPhaseKey(plan.phase)}')} ${pct((plan.illumination * 100).round())}';
     final moonLine = [
       if (tonightWx != null) t(tonightWx.cloud < 20 ? 'sky.clear' : (tonightWx.cloud < 60 ? 'sky.partly' : 'sky.cloudy')),
       moonText,
@@ -177,9 +177,9 @@ class SkyHubScreen extends ConsumerWidget {
                   const SizedBox(height: 12),
                   Row(
                     children: [
-                      wxStat(LucideIcons.cloud, t('sky.cloud'), tonightWx == null ? '—' : '%${tonightWx.cloud.round()}'),
+                      wxStat(LucideIcons.cloud, t('sky.cloud'), tonightWx == null ? '—' : pct(tonightWx.cloud.round())),
                       const SizedBox(width: 6),
-                      wxStat(LucideIcons.droplet, t('sky.humidity'), tonightWx == null ? '—' : '%${tonightWx.humidity.round()}'),
+                      wxStat(LucideIcons.droplet, t('sky.humidity'), tonightWx == null ? '—' : pct(tonightWx.humidity.round())),
                       const SizedBox(width: 6),
                       wxStat(LucideIcons.wind, t('sky.wind'),
                           tonightWx == null ? '—' : t('sky.kmh', {'v': tonightWx.wind.round()})),
@@ -453,7 +453,7 @@ class _NightsCard extends StatelessWidget {
                   child: Semantics(
                     label: t('sky.night_sr', {
                       'day': i == 0 ? t('sky.tonight') : DateFormat.EEEE(locale).format(n.date),
-                      'cloud': n.cloud == null ? '—' : '%${n.cloud!.round()}',
+                      'cloud': n.cloud == null ? '—' : pct(n.cloud!.round()),
                       'verdict': t('sky.verdict_${n.score.verdict}'),
                     }),
                     excludeSemantics: true,
@@ -481,7 +481,7 @@ class _NightsCard extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 5),
-                        Text(n.cloud == null ? '—' : '%${n.cloud!.round()}',
+                        Text(n.cloud == null ? '—' : pct(n.cloud!.round()),
                             style: font(11, color: p.inkMuted, tabular: true)),
                         Text(
                           t('sky.verdict_${n.score.verdict}'),

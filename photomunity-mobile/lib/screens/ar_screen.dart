@@ -406,7 +406,7 @@ class _ArSkyScreenState extends State<ArSkyScreen> {
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              '%${(_plan.illumination * 100).round()}',
+                              pct((_plan.illumination * 100).round()),
                               style: font(13, weight: 600, color: Colors.white),
                             ),
                           ],

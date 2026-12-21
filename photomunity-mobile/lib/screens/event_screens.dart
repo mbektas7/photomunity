@@ -320,7 +320,7 @@ class _EventScreenState extends ConsumerState<EventScreen> {
     final cloud = forecast != null && forecast.covers(e.startsAt) ? forecast.average(e.startsAt, until)?.cloud : null;
     final skyGood = illum < 0.35 && (cloud == null || cloud < 40);
     final skyLine = [
-      '${t('planner.phase.${moonPhaseKey(phase)}')} %${(illum * 100).round()}',
+      '${t('planner.phase.${moonPhaseKey(phase)}')} ${pct((illum * 100).round())}',
       if (cloud != null) t('event.cloud_forecast', {'pct': cloud.round()}),
       if (win != null) t('event.window', {'range': '${hm.format(win.start)}–${hm.format(win.end)}'}),
     ].join(' · ');

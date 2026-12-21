@@ -224,7 +224,7 @@ class _DayCell extends StatelessWidget {
             const SizedBox(height: 4),
             MoonGlyph(phase: day.phase, fraction: day.fraction, size: 26),
             const SizedBox(height: 3),
-            Text('%${(day.fraction * 100).round()}', style: font(10, color: p.inkMuted)),
+            Text(pct((day.fraction * 100).round()), style: font(10, color: p.inkMuted)),
           ],
         ),
       ),

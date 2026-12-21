@@ -765,7 +765,7 @@ class _JudgesState extends ConsumerState<_Judges> {
                           padding: const EdgeInsets.all(6),
                           child: ExifChip(
                             '${t('manage.weight')} ${NumberFormat('0.#').format(weight)}'
-                            '${!pending && total > 0 ? ' · %${(weight / total * 100).round()}' : ''}',
+                            '${!pending && total > 0 ? ' · ${pct((weight / total * 100).round())}' : ''}',
                           ),
                         ),
                       ),

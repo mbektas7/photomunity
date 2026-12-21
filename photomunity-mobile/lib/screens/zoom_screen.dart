@@ -166,7 +166,7 @@ class _ViewerState extends State<_Viewer> with SingleTickerProviderStateMixin {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                       child: Text(
-                        atOne ? '%$pct · 1:1' : '%$pct',
+                        atOne ? '${l10nPct(pct)} · 1:1' : l10nPct(pct),
                         style: font(13, weight: 700, color: Colors.white, tabular: true),
                       ),
                     ),

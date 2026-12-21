@@ -53,7 +53,7 @@ class MoonGlyph extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: '%${(fraction * 100).round()}',
+    label: pct((fraction * 100).round()),
     child: CustomPaint(size: Size.square(size), painter: _MoonPainter(phase, fraction, lit, dark)),
   );
 }

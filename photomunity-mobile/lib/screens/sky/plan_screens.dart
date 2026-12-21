@@ -312,7 +312,7 @@ class _PlanEditScreenState extends ConsumerState<PlanEditScreen> {
                 row(t('plan.time'), target == null ? '—' : hm.format(target), sub: timeSub, onTap: _pickTime),
                 row(
                   t('plan.moon'),
-                  '${t('planner.phase.${moonPhaseKey(night.phase)}')} %${(night.illumination * 100).round()}',
+                  '${t('planner.phase.${moonPhaseKey(night.phase)}')} ${pct((night.illumination * 100).round())}',
                   sub: moonEvent == null ? null : moonSub,
                   last: true,
                 ),
@@ -630,7 +630,7 @@ class _PlanTile extends StatelessWidget {
                           Icon(LucideIcons.cloud, size: 13, color: cloud > 40 ? const Color(0xFFB42318) : p.inkMuted),
                           const SizedBox(width: 4),
                           Text(
-                            '%$cloud',
+                            pct(cloud),
                             style: font(12, weight: 700, color: cloud > 40 ? const Color(0xFFB42318) : p.inkMuted, tabular: true),
                           ),
                         ],
@@ -991,7 +991,7 @@ class _SharedPlanScreenState extends ConsumerState<SharedPlanScreen> {
                   ),
                   row(
                     t('plan.moon'),
-                    '${t('planner.phase.${moonPhaseKey(night.phase)}')} %${(night.illumination * 100).round()}',
+                    '${t('planner.phase.${moonPhaseKey(night.phase)}')} ${pct((night.illumination * 100).round())}',
                     last: plan.notes == null,
                   ),
                   if (plan.notes != null)
