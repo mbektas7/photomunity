@@ -86,15 +86,6 @@
 		<string>voip</string>
 		<string>remote-notification</string>
 	</array>
-	<!-- İlk App Store sürümü reklamsız (ADS_ENABLED=false) ve izleme izni hiç istenmez. Anahtar yine de duruyor:
-	     uygulamaya bağlı Google Mobile Ads / UMP ikilisi requestTrackingAuthorization API'sine başvuruyor ve Apple
-	     yükleme sırasında amaç metnini arıyor. Reklam açılınca ATT, izin formundan sonra istenir (monetization.dart). -->
-	<key>NSUserTrackingUsageDescription</key>
-	<string>Sana daha ilgili reklamlar gösterebilmek için. İzin vermezsen reklamlar yine gösterilir ama kişiselleştirilmez.</string>
-	<!-- AdMob uygulama kimliği: google_mobile_ads SDK'sı uygulamaya bağlı olduğu sürece açılışta zorunlu.
-	     Varsayılan Google TEST kimliği (Release.xcconfig); reklam açılmadan önce Secrets.xcconfig'de gerçeğiyle değiştirin. -->
-	<key>GADApplicationIdentifier</key>
-	<string>$(ADMOB_APP_ID)</string>
 	<!-- Google ile giriş: iOS client id'nin ters çevrilmiş hali (yyyy yerine gerçek id gelmeli) -->
 	<key>CFBundleURLTypes</key>
 	<array>

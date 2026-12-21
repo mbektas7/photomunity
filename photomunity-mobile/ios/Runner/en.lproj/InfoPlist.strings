@@ -5,4 +5,3 @@
 "NSCameraUsageDescription" = "Lets you take photos to send in messages, share your video in video calls, and show the Milky Way and Moon path over the camera view in the sky planner.";
 "NSMicrophoneUsageDescription" = "Lets the other person hear you in voice and video calls. Calls are not recorded.";
 "NSPhotoLibraryAddUsageDescription" = "Lets you save share cards and images to your photo library.";
-"NSUserTrackingUsageDescription" = "Used to show you more relevant ads. If you decline, you still see ads, but they are not personalized.";

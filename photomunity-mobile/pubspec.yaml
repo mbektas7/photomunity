@@ -30,7 +30,7 @@ dependencies:
   web_socket_channel: ^3.0.3
   camera: ^0.11.2
   sensors_plus: ^6.1.1
-  google_mobile_ads: ^6.0.0
+  # google_mobile_ads: ^6.0.0  # 1.0 reklamsız: SDK bağlanırsa Apple izleme beyanı istiyor. Reklam açılınca geri ekle.
   purchases_flutter: ^9.0.0
   lucide_icons_flutter: ^4.0.3
   image_cropper: ^14.0.0
