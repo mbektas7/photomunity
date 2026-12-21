@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 
 import '../core/api_client.dart';
 import '../core/l10n.dart';
@@ -173,6 +174,55 @@ String errorText(BuildContext context, Object error) {
   final e = ApiException.from(error);
   if (e.message.isNotEmpty) return e.message;
   return e.code == 'network' ? t('common.offline') : t('common.error');
+}
+
+/// Cihaz konumunu izin akışıyla alır. İzin reddedilirse kısa bir mesaj, kalıcı reddedildiyse ya da konum
+/// servisleri kapalıysa Ayarlar'ı açma seçeneği gösterir; konum alınamazsa null döner.
+Future<Position?> locateDevice(
+  BuildContext context, {
+  LocationAccuracy accuracy = LocationAccuracy.high,
+}) async {
+  final t = L10n.of(context);
+  Future<void> askSettings(String key, Future<bool> Function() open) async {
+    if (!context.mounted) return;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        content: Text(t(key)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(t('common.cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(t('location.open_settings'))),
+        ],
+      ),
+    );
+    if (go == true) await open();
+  }
+
+  try {
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      await askSettings('location.services_off', Geolocator.openLocationSettings);
+      return null;
+    }
+    var perm = await Geolocator.checkPermission();
+    if (perm == LocationPermission.denied) {
+      perm = await Geolocator.requestPermission();
+    }
+    if (perm == LocationPermission.deniedForever) {
+      await askSettings('location.blocked', Geolocator.openAppSettings);
+      return null;
+    }
+    if (perm == LocationPermission.denied) {
+      if (context.mounted) toast(context, t('location.denied'));
+      return null;
+    }
+    return await Geolocator.getCurrentPosition(
+      locationSettings: LocationSettings(accuracy: accuracy),
+    );
+  } catch (_) {
+    // Zaman aşımı, servis hatası vb.
+    if (context.mounted) toast(context, t('location.failed'));
+    return null;
+  }
 }
 
 void toast(BuildContext context, String message) =>

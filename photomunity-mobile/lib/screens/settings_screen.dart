@@ -193,17 +193,8 @@ class _ProfileSectionState extends ConsumerState<_ProfileSection> {
   }
 
   Future<void> _locate() async {
-    var perm = await Geolocator.checkPermission();
-    if (perm == LocationPermission.denied) {
-      perm = await Geolocator.requestPermission();
-    }
-    if (perm == LocationPermission.denied ||
-        perm == LocationPermission.deniedForever) {
-      return;
-    }
-    final pos = await Geolocator.getCurrentPosition(
-      locationSettings: const LocationSettings(accuracy: LocationAccuracy.low),
-    );
+    final pos = await locateDevice(context, accuracy: LocationAccuracy.low);
+    if (pos == null || !mounted) return;
     setState(() {
       _lat = pos.latitude;
       _lng = pos.longitude;

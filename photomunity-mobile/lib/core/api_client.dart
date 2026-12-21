@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 
 import 'package:dio/dio.dart';
 
@@ -42,9 +43,13 @@ class ApiException implements Exception {
           first is Map ? '${first['msg']}' : '$first',
         );
       }
-      return ApiException(res?.statusCode ?? 0, 'network', '');
+      // 'network' yalnızca hiç yanıt gelmediyse; gövdesi JSON olmayan 5xx vb. genel hatadır
+      if (res == null) return ApiException(0, 'network', '');
+      return ApiException(res.statusCode ?? 0, 'server', '');
     }
-    return ApiException(0, 'unknown', '$error');
+    // Ham istisna metni ("Null check operator…") kullanıcıya gösterilmez; yalnızca günlüğe yazılır
+    developer.log('$error', name: 'ApiException');
+    return ApiException(0, 'unknown', '');
   }
 
   @override
@@ -102,9 +107,16 @@ class ApiClient {
       return;
     }
 
-    final fresh = await (_refreshing ??= _refresh().whenComplete(
-      () => _refreshing = null,
-    ));
+    final Tokens? fresh;
+    try {
+      fresh = await (_refreshing ??= _refresh().whenComplete(
+        () => _refreshing = null,
+      ));
+    } catch (err) {
+      // Yenileme ağ/sunucu hatasıyla bitti: oturum korunur, istek bağlantı hatasıyla düşer
+      h.next(err is DioException ? err : e);
+      return;
+    }
     if (fresh == null) {
       onSessionExpired?.call();
       h.next(e);
@@ -119,6 +131,8 @@ class ApiClient {
     }
   }
 
+  /// Yalnızca sunucu refresh token'ı reddederse (401 / invalid_token) token'lar silinip null döner.
+  /// Zaman aşımı, bağlantı ve 5xx hataları DioException olarak fırlatılır; token'lar korunur.
   Future<Tokens?> _refresh() async {
     final current = await tokens.read();
     if (current == null) return null;
@@ -131,9 +145,14 @@ class ApiClient {
       final t = Tokens.fromJson(res.data as Map<String, dynamic>);
       await tokens.save(t);
       return t;
-    } catch (_) {
-      await tokens.clear();
-      return null;
+    } on DioException catch (e) {
+      final data = e.response?.data;
+      final code = data is Map && data['error'] is Map ? (data['error'] as Map)['code'] : null;
+      if (e.response?.statusCode == 401 || code == 'invalid_token') {
+        await tokens.clear();
+        return null;
+      }
+      rethrow;
     }
   }
 

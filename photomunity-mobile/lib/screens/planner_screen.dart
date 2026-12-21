@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 
@@ -11,6 +10,7 @@ import '../core/astro.dart';
 import '../core/l10n.dart';
 import '../core/theme.dart';
 import '../state/providers.dart';
+import '../widgets/common.dart';
 import '../widgets/design.dart';
 
 class PlannerScreen extends ConsumerStatefulWidget {
@@ -42,16 +42,8 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
   }
 
   Future<void> _locate() async {
-    var perm = await Geolocator.checkPermission();
-    if (perm == LocationPermission.denied) {
-      perm = await Geolocator.requestPermission();
-    }
-    if (perm == LocationPermission.denied ||
-        perm == LocationPermission.deniedForever) {
-      return;
-    }
-    final pos = await Geolocator.getCurrentPosition();
-    if (!mounted) return;
+    final pos = await locateDevice(context);
+    if (pos == null || !mounted) return;
     setState(() {
       _lat = pos.latitude;
       _lng = pos.longitude;

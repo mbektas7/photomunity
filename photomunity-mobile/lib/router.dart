@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 
+import 'core/auth_redirect.dart';
 import 'core/config.dart';
 import 'widgets/design.dart';
 import 'widgets/intro.dart';
@@ -54,11 +55,8 @@ final routerProvider = Provider<GoRouter>((ref) {
   ref.listen(authProvider, (_, _) => refresh.value++);
   ref.onDispose(refresh.dispose);
 
-  const publicPaths = {'/welcome', '/login', '/register', '/forgot-password'};
-  // E-posta bağlantıları oturumdan bağımsız açılır
-  const openPaths = {'/verify-email', '/reset-password'};
-  // Giriş gerektiren bir bağlantıyla gelindiyse girişten sonra oraya dönülür
-  String? afterLogin;
+  // Giriş gerektiren / soğuk açılışta gelen bağlantı oturum çözülünce açılır
+  final authRedirect = AuthRedirect();
 
   return GoRouter(
     navigatorKey: _rootKey,
@@ -66,40 +64,27 @@ final routerProvider = Provider<GoRouter>((ref) {
     refreshListenable: refresh,
     redirect: (context, state) {
       final auth = ref.read(authProvider);
-      if (auth.isLoading && !auth.hasValue) return '/splash';
-      final signedIn = auth.asData?.value != null;
-      final path = state.matchedLocation;
-      // Web bağlantıları dil önekiyle gelebilir (/tr/p/…, /en/contests/…)
-      final localized = RegExp(r'^/(tr|en)(/.*)?$').firstMatch(state.uri.path);
-      if (localized != null) {
-        final rest = localized.group(2) ?? '/feed';
-        return state.uri.hasQuery ? '$rest?${state.uri.query}' : rest;
+      final AuthGate gate;
+      if (auth.isLoading && !auth.hasValue) {
+        gate = AuthGate.loading;
+      } else if (auth.hasError && !auth.hasValue) {
+        // Token var ama /me ağ/sunucu hatasıyla yüklenemedi: girişe atılmaz
+        gate = AuthGate.offline;
+      } else {
+        gate = auth.value != null ? AuthGate.signedIn : AuthGate.signedOut;
       }
-      if (openPaths.contains(path)) return null;
-      if (path == '/splash') {
-        if (!signedIn) return '/welcome';
-        final next = afterLogin;
-        afterLogin = null;
-        return next ?? '/feed';
-      }
-      if (path == '/settings' && !signedIn) return '/welcome';
-      if (!signedIn && !publicPaths.contains(path)) {
-        if (path.startsWith('/invite/') || path.startsWith('/contests/') || path.startsWith('/c/') ||
-            path.startsWith('/p/') || path.startsWith('/u/')) {
-          afterLogin = state.uri.toString();
-        }
-        return '/welcome';
-      }
-      if (signedIn && publicPaths.contains(path)) {
-        if (ref.read(authProvider.notifier).welcomePending) return '/onboarding';
-        final next = afterLogin;
-        afterLogin = null;
-        return next ?? '/feed';
-      }
-      return null;
+      return authRedirect(
+        gate: gate,
+        uri: state.uri,
+        path: state.matchedLocation,
+        welcomePending: ref.read(authProvider.notifier).welcomePending,
+      );
     },
+    // Bilinmeyen bağlantı (ör. duyurudaki eski bir rota)
+    errorBuilder: (_, _) => const NotFoundScreen(),
     routes: [
       GoRoute(path: '/splash', builder: (_, _) => const SplashScreen()),
+      GoRoute(path: '/offline', builder: (_, _) => const OfflineScreen()),
       GoRoute(path: '/welcome', builder: (_, _) => const WelcomeScreen()),
       GoRoute(
         path: '/onboarding',

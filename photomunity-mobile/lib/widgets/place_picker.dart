@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/config.dart';
 import '../core/l10n.dart';
 import '../core/theme.dart';
+import 'common.dart';
 
 typedef PickedPlace = ({double lat, double lng, String? name});
 
@@ -45,15 +45,11 @@ class _PlacePickerState extends State<_PlacePicker> {
   Future<void> _locate() async {
     setState(() => _locating = true);
     try {
-      var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
-      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) return;
-      final pos = await Geolocator.getCurrentPosition();
+      final pos = await locateDevice(context);
+      if (pos == null || !mounted) return;
       final ll = LatLng(pos.latitude, pos.longitude);
       setState(() => _point = ll);
       _map.move(ll, 12);
-    } catch (_) {
-      // Konum servisi kapalı olabilir
     } finally {
       if (mounted) setState(() => _locating = false);
     }

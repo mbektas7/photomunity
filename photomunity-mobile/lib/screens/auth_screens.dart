@@ -29,6 +29,105 @@ class SplashScreen extends StatelessWidget {
   );
 }
 
+/// Oturum var ama profil ağ/sunucu hatasıyla yüklenemedi: girişe atmak yerine tekrar denetir.
+/// Uygulama öne gelince kendiliğinden yeniden dener.
+class OfflineScreen extends ConsumerStatefulWidget {
+  const OfflineScreen({super.key});
+
+  @override
+  ConsumerState<OfflineScreen> createState() => _OfflineScreenState();
+}
+
+class _OfflineScreenState extends ConsumerState<OfflineScreen> {
+  late final AppLifecycleListener _life;
+
+  @override
+  void initState() {
+    super.initState();
+    _life = AppLifecycleListener(onResume: _retry);
+  }
+
+  @override
+  void dispose() {
+    _life.dispose();
+    super.dispose();
+  }
+
+  void _retry() {
+    if (ref.read(authProvider).isLoading) return;
+    ref.invalidate(authProvider);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = L10n.of(context);
+    final auth = ref.watch(authProvider);
+    final error = auth.error;
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const BrandLogo(height: 72, stacked: true),
+                const SizedBox(height: 32),
+                Text(
+                  error == null ? t('common.offline') : errorText(context, error),
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: auth.isLoading ? null : _retry,
+                  child: BusyLabel(busy: auth.isLoading, label: t('common.retry')),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Bilinmeyen rota (ör. duyurudaki eski bir bağlantı).
+class NotFoundScreen extends StatelessWidget {
+  const NotFoundScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = L10n.of(context);
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(LucideIcons.compass, size: 40),
+                const SizedBox(height: 16),
+                Text(
+                  t('common.not_found'),
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: () => context.go('/feed'),
+                  child: Text(t('common.go_feed')),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// İlk açılış: başlık + herkese açık son kareler duvarı.
 class WelcomeScreen extends ConsumerWidget {
   const WelcomeScreen({super.key});
@@ -368,8 +467,13 @@ class _SocialButtonsState extends ConsumerState<SocialButtons> {
       await signIn(); // yönlendirme oturum durumuna göre router'da yapılır
     } on ApiException catch (e) {
       widget.onError(e.message.isNotEmpty ? e.message : failed);
+    } on GoogleSignInException catch (e) {
+      // Kullanıcı pencereyi kapattıysa sessizce geç; diğer hatalar gösterilir
+      if (e.code != GoogleSignInExceptionCode.canceled) widget.onError(failed);
+    } on SignInWithAppleAuthorizationException catch (e) {
+      if (e.code != AuthorizationErrorCode.canceled) widget.onError(failed);
     } catch (_) {
-      // Kullanıcı pencereyi kapattı; sessizce geç
+      widget.onError(failed);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

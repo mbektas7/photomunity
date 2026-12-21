@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -83,6 +82,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   List<String> _issues = const [];
   GeoPoint? _location;
   bool _locating = false;
+
+  /// Tamamlanmış (yüklenmiş) fotoğraf; topluluk paylaşımı düşerse yeniden denemede yalnızca paylaşım tekrarlanır
+  String? _completedId;
   String _commentPolicy = 'everyone';
   double? _progress;
   String? _error;
@@ -115,7 +117,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     );
     if (file == null) return;
     final issues = await precheck(file);
+    if (!mounted) return;
     setState(() {
+      _completedId = null;
       _file = file;
       _issues = issues;
       _error = null;
@@ -125,27 +129,14 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   Future<void> _locate() async {
     setState(() => _locating = true);
     try {
-      var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) {
-        perm = await Geolocator.requestPermission();
-      }
-      if (perm == LocationPermission.denied ||
-          perm == LocationPermission.deniedForever) {
-        return;
-      }
-      final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-        ),
-      );
+      final pos = await locateDevice(context);
+      if (pos == null || !mounted) return;
       setState(
         () => _location = GeoPoint(
           double.parse(pos.latitude.toStringAsFixed(5)),
           double.parse(pos.longitude.toStringAsFixed(5)),
         ),
       );
-    } catch (_) {
-      // Konum servisi kapalı olabilir; konum isteğe bağlı
     } finally {
       if (mounted) setState(() => _locating = false);
     }
@@ -161,41 +152,46 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       _error = null;
     });
     try {
-      final slot = await api.post<Map<String, dynamic>>('/photos/upload-url', {
-        'content_type': _types[ext],
-        'size_bytes': await file.length(),
-      });
-      await api.uploadToStorage(
-        slot['upload_url'] as String,
-        (slot['fields'] as Map).map((k, v) => MapEntry('$k', '$v')),
-        file.path,
-        file.name,
-        (p) {
-          if (mounted) setState(() => _progress = p);
-        },
-      );
-      final id = slot['photo_id'] as String;
-      await api.post<Map<String, dynamic>>('/photos/$id/complete', {
-        'title': _title.text.trim().isEmpty ? null : _title.text.trim(),
-        'description': _desc.text.trim().isEmpty ? null : _desc.text.trim(),
-        'tags': _tags.text
-            .split(',')
-            .map((s) => s.trim())
-            .where((s) => s.isNotEmpty)
-            .toList(),
-        'comment_policy': _commentPolicy,
-        'critique_requested': _critique,
-        if (_critique && _question.text.trim().isNotEmpty) 'critique_question': _question.text.trim(),
-        'license': ?_license,
-        'downloads_disabled': ?_noDownloads,
-        'location': _location == null
-            ? null
-            : GeoPoint(
-                _location!.latitude,
-                _location!.longitude,
-                _place.text.trim().isEmpty ? null : _place.text.trim(),
-              ).toJson(),
-      });
+      // Fotoğraf yüklenip tamamlandıysa ve yalnızca topluluk paylaşımı düştüyse tekrar yüklenmez (kopya olmasın)
+      var id = _completedId;
+      if (id == null) {
+        final slot = await api.post<Map<String, dynamic>>('/photos/upload-url', {
+          'content_type': _types[ext],
+          'size_bytes': await file.length(),
+        });
+        await api.uploadToStorage(
+          slot['upload_url'] as String,
+          (slot['fields'] as Map).map((k, v) => MapEntry('$k', '$v')),
+          file.path,
+          file.name,
+          (p) {
+            if (mounted) setState(() => _progress = p);
+          },
+        );
+        id = slot['photo_id'] as String;
+        await api.post<Map<String, dynamic>>('/photos/$id/complete', {
+          'title': _title.text.trim().isEmpty ? null : _title.text.trim(),
+          'description': _desc.text.trim().isEmpty ? null : _desc.text.trim(),
+          'tags': _tags.text
+              .split(',')
+              .map((s) => s.trim())
+              .where((s) => s.isNotEmpty)
+              .toList(),
+          'comment_policy': _commentPolicy,
+          'critique_requested': _critique,
+          if (_critique && _question.text.trim().isNotEmpty) 'critique_question': _question.text.trim(),
+          'license': ?_license,
+          'downloads_disabled': ?_noDownloads,
+          'location': _location == null
+              ? null
+              : GeoPoint(
+                  _location!.latitude,
+                  _location!.longitude,
+                  _place.text.trim().isEmpty ? null : _place.text.trim(),
+                ).toJson(),
+        });
+        _completedId = id;
+      }
       final slug = widget.communitySlug;
       if (slug != null) {
         // Fotoğraf işlenirken de paylaşılabilir; toplulukta yayınlanınca görünür
@@ -225,6 +221,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       c.clear();
     }
     setState(() {
+      _completedId = null;
       _file = null;
       _critique = false;
       _license = null;
