@@ -40,7 +40,9 @@ export function LoginForm() {
     setError(null);
     try {
       await authAction<{ user: Me }>("login", { email: data.get("email"), password: data.get("password") });
-      await qc.invalidateQueries({ queryKey: ["me"] });
+      // Giriş öncesi önbellekte "kullanıcı yok" (null) kalırsa hedef sayfa onu görüp /login'e geri atıyordu;
+      // oturum değişti, eski kimliğe ait her şey atılır (çıkıştaki gibi).
+      qc.clear();
       router.push(next);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t("generic_error"));
@@ -95,7 +97,9 @@ export function RegisterForm() {
         password: data.get("password"),
         locale,
       });
-      await qc.invalidateQueries({ queryKey: ["me"] });
+      // Giriş öncesi önbellekte "kullanıcı yok" (null) kalırsa hedef sayfa onu görüp /login'e geri atıyordu;
+      // oturum değişti, eski kimliğe ait her şey atılır (çıkıştaki gibi).
+      qc.clear();
       // Yeni hesap önce tanıtımdan geçer; davet gibi bir dönüş adresi varsa tanıtım bitince oraya gider
       router.push(next ? `/welcome?next=${encodeURIComponent(next)}` : "/welcome");
     } catch (err) {

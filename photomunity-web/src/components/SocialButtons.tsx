@@ -50,7 +50,9 @@ export function SocialButtons({ onError }: { onError: (message: string) => void 
     setBusy(true);
     try {
       const res = await authAction<{ user: Me; is_new_user: boolean }>(provider, { ...body, locale });
-      await qc.invalidateQueries({ queryKey: ["me"] });
+      // Giriş öncesi önbellekte "kullanıcı yok" (null) kalırsa hedef sayfa onu görüp /login'e geri atıyordu;
+      // oturum değişti, eski kimliğe ait her şey atılır (çıkıştaki gibi).
+      qc.clear();
       router.push(res.is_new_user ? "/welcome" : "/feed");
     } catch (e) {
       onError(e instanceof ApiError ? e.message : t("social_failed"));
