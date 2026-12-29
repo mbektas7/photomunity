@@ -15,6 +15,14 @@ subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
+// camera_android_camerax: CameraX sınıflarının başvurduğu ama eklentinin bildirmediği derleme bağımlılığı
+subprojects {
+    if (name == "camera_android_camerax") {
+        plugins.withId("com.android.library") {
+            dependencies.add("compileOnly", "androidx.concurrent:concurrent-futures:1.2.0")
+        }
+    }
+}
 subprojects {
     project.evaluationDependsOn(":app")
 }

@@ -233,7 +233,7 @@ ADMOB_APP_ID=ca-app-pub-...~... flutter build appbundle --release \
 - [ ] Play Console → Uygulama bütünlüğü → **Uygulama imzalama anahtarı SHA-256** değerini web'de `ANDROID_CERT_SHA256` olarak verin (App Links için), SHA-1'i Google OAuth Android istemcisine ekleyin.
 - [ ] Veri güvenliği formu, içerik derecelendirmesi, hedef kitle, gizlilik politikası adresi.
 
-Not: Bu makinede Android SDK kurulu değil; Android derlemesi henüz hiç denenmedi. Android Studio kurup önce `flutter build apk --debug` ile deneyin.
+Mağaza metinleri, form cevapları ve imza bilgileri: `launch/google-play.md`. Derleme: `flutter build appbundle --release --dart-define-from-file=config/prod.json --dart-define-from-file=config/prod.keys.json`.
 
 ## 13. Son kontrol (üretimde)
 

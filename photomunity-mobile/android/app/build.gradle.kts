@@ -13,14 +13,15 @@ val keystoreProperties = Properties().apply {
 }
 val hasReleaseKey = keystoreProperties.getProperty("storeFile") != null
 
-// AdMob uygulama kimliği: ADMOB_APP_ID ortam değişkeni (ya da Gradle özelliği); yoksa Google'ın test kimliği.
-val admobAppId: String = (project.findProperty("ADMOB_APP_ID") as String?)
-    ?: System.getenv("ADMOB_APP_ID")
-    ?: "ca-app-pub-3940256099942544~3347511713"
+// Firebase (push): google-services.json git'e girmez. Dosya yoksa uygulama derlenir ama bildirim çalışmaz.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
 
 android {
     namespace = "app.photomunity.photomunity"
-    compileSdk = flutter.compileSdkVersion
+    // permission_handler_android 37 ile derlenmeyi istiyor (targetSdk Flutter varsayılanında kalır)
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -40,7 +41,6 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        manifestPlaceholders["admobAppId"] = admobAppId
     }
 
     signingConfigs {
