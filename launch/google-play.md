@@ -62,7 +62,7 @@ Used only while a user-initiated or accepted video/voice call is in progress, so
 
 ## 5. Google ile giriş ve bağlantılar
 
-Google Cloud → Kimlik bilgileri → OAuth istemcisi (Android), paket `app.photomunity.photomunity`. **İki** ayrı istemci gerekir:
+Google Cloud → Kimlik bilgileri → OAuth istemcisi (Android), paket `app.photomunity.photomunity`. Proje numarası **4523473106** olan projede (web istemcisinin bulunduğu proje; Firebase projesi değil) açılmalı. **İki** ayrı istemci gerekir:
 1. Yükleme anahtarı SHA-1: `AA:E0:62:43:4B:D0:B8:4A:79:1C:5C:03:60:66:9D:43:44:9A:76:B3`
 2. Play uygulama imzalama anahtarının SHA-1'i (Play Console → Uygulama bütünlüğü; ilk yüklemeden sonra görünür)
 
