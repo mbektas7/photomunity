@@ -6,6 +6,7 @@ import { notFound } from "next/navigation";
 import { Bricolage_Grotesque } from "next/font/google";
 import { Providers } from "@/components/Providers";
 import { routing } from "@/i18n/routing";
+import { APP_STORE_ID } from "@/lib/stores";
 
 const bricolage = Bricolage_Grotesque({
   subsets: ["latin", "latin-ext"],
@@ -26,6 +27,8 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
     metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"),
     title: { default: "Photomunity", template: "%s | Photomunity" },
     description: t("description"),
+    // iPhone'da Safari'nin "uygulamada aç / App Store'da göster" şeridi
+    itunes: { appId: APP_STORE_ID },
   };
 }
 

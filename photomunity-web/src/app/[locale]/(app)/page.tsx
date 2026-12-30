@@ -1,4 +1,4 @@
-import { BookOpen, Check, MapPin, Moon, Plus } from "lucide-react";
+import { BookOpen, Check, MapPin, Moon, Plus, Smartphone } from "lucide-react";
 import type { Metadata } from "next";
 import { getTranslations, setRequestLocale } from "next-intl/server";
 import { cookies } from "next/headers";
@@ -14,12 +14,11 @@ import { Link } from "@/i18n/navigation";
 import { routing } from "@/i18n/routing";
 import { formatShutter, npfSeconds } from "@/lib/calculators";
 import { serverGet } from "@/lib/server-api";
+import { APP_STORE_URL, PLAY_STORE_URL } from "@/lib/stores";
 import type { CommunityCard, ContestCard, Page, PhotoCard, PhotoDetail } from "@/lib/types";
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://photomunity.com";
 const STATS_MIN = Number(process.env.NEXT_PUBLIC_STATS_MIN ?? 20); // erken dönemde küçük sayıları göstermemek için
-const APP_STORE = process.env.NEXT_PUBLIC_APP_STORE_URL;
-const PLAY_STORE = process.env.NEXT_PUBLIC_PLAY_STORE_URL;
 
 type Stats = { photographers: number; photos: number; communities: number; countries: number; open_contests: number };
 type GuideCard = { slug: string; title: string };
@@ -102,9 +101,9 @@ export default async function Landing({ params }: { params: Promise<{ locale: st
           </div>
           <p className="mt-7 flex flex-wrap gap-x-4 gap-y-1 text-[14px] text-ink-muted">
             <span>{t("platforms")}</span>
-            {APP_STORE && <a href={APP_STORE} className="font-semibold text-accent-text hover:underline">{t("ios")}</a>}
-            {PLAY_STORE && <a href={PLAY_STORE} className="font-semibold text-accent-text hover:underline">{t("android")}</a>}
+            {PLAY_STORE_URL && <a href={PLAY_STORE_URL} className="font-semibold text-accent-text hover:underline">{t("android")}</a>}
           </p>
+          <a href={APP_STORE_URL} className={buttonClass("ghost", "mt-3 bg-surface hover:bg-surface-2")}><Smartphone className="h-[18px] w-[18px]" strokeWidth={1.8} aria-hidden /> {t("ios")}</a>
           {readouts.length > 0 && (
             <dl aria-label={t("stats_label")} className="mt-6 flex flex-wrap gap-2">
               {readouts.map(([k, n]) => (
@@ -286,6 +285,7 @@ export default async function Landing({ params }: { params: Promise<{ locale: st
           {([["/explore", "foot_explore"], ["/communities", "foot_communities"], ["/contests", "foot_contests"], ["/map", "foot_map"], ["/guide", "foot_guide"], ["/pro", "foot_pro"], ["/support", "foot_support"], ["/privacy", "foot_privacy"], ["/terms", "foot_terms"]] as const).map(([href, k]) => (
             <Link key={href} href={href} className="inline-flex min-h-11 items-center hover:text-ink">{t(k)}</Link>
           ))}
+          <a href={APP_STORE_URL} className="inline-flex min-h-11 items-center hover:text-ink">App Store</a>
           <Link href="/" locale={locale === "tr" ? "en" : "tr"} className="inline-flex min-h-11 items-center hover:text-ink">{locale === "tr" ? "English" : "Türkçe"}</Link>
         </nav>
         <p className="mt-2">© {new Date().getFullYear()} Photomunity</p>
