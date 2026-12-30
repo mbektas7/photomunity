@@ -10,6 +10,7 @@ import 'package:livekit_client/livekit_client.dart';
 
 import '../core/api_client.dart';
 import '../core/call_kit.dart';
+import '../core/diagnostics.dart';
 import '../core/models.dart';
 import 'providers.dart';
 
@@ -476,6 +477,7 @@ class CallController extends Notifier<CallSession?> {
       await _finish('failed');
       return;
     }
+    Diagnostics.step('start');
     await _leaveRoom();
     final room = Room(
       roomOptions: const RoomOptions(
@@ -516,9 +518,12 @@ class CallController extends Notifier<CallSession?> {
       })
       ..on<RoomDisconnectedEvent>((e) => _roomLost(room));
     try {
+      Diagnostics.step('connect');
       await room.connect(url, token);
+      Diagnostics.step('connected');
     } catch (e) {
       debugPrint('LiveKit bağlantısı kurulamadı: $e');
+      Diagnostics.step('connect failed: ${e.runtimeType}');
       if (_room == room) await _failAndEnd();
       return;
     }
@@ -529,15 +534,18 @@ class CallController extends Notifier<CallSession?> {
     final s = state!;
     final lp = room.localParticipant;
     try {
+      Diagnostics.step('microphone');
       await lp?.setMicrophoneEnabled(s.micOn);
     } catch (e) {
       debugPrint('Mikrofon açılamadı: $e');
       _update((s) => s.copyWith(micOn: false));
     }
     if (s.video && s.camOn && _foreground) {
+      Diagnostics.step('camera');
       await _setCamera(true);
     }
     try {
+      Diagnostics.step('speaker');
       await AudioManager.instance.setSpeakerOutputPreferred(s.speakerOn);
     } catch (_) {}
     if (_room != room) return; // izin sorulurken arama bitti
@@ -547,6 +555,7 @@ class CallController extends Notifier<CallSession?> {
       if (n.phase == CallPhase.connecting) n = n.copyWith(phase: CallPhase.active, since: s.since ?? DateTime.now());
       return n;
     });
+    Diagnostics.step('joined');
     if (Platform.isAndroid && _foreground) {
       _syncOngoing();
     } else if (state?.viaCallKit == true && !state!.outgoing) {

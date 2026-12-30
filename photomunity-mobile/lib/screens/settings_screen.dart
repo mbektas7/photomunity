@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
@@ -728,6 +729,16 @@ class _AccountSectionState extends ConsumerState<_AccountSection> {
         ),
         const SizedBox(height: 20),
         const LegalLinks(support: true),
+        const SizedBox(height: 8),
+        FutureBuilder(
+          future: PackageInfo.fromPlatform(),
+          builder: (_, s) => s.hasData
+              ? Text(
+                  t('settings.version', {'v': '${s.data!.version} (${s.data!.buildNumber})'}),
+                  style: font(12.5, color: p.inkMuted),
+                )
+              : const SizedBox.shrink(),
+        ),
       ],
     );
   }

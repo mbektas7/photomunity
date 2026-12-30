@@ -20,6 +20,17 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Çökme kaydı (yalnızca telefonda kalır)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "photomunity/diagnostics").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "step" -> {
+                    Diagnostics.step(applicationContext, call.arguments as? String ?: "")
+                    result.success(null)
+                }
+                "takeReport" -> result.success(Diagnostics.takeReport(applicationContext))
+                else -> result.notImplemented()
+            }
+        }
         // Panoda görsel var mı (sohbette "Fotoğrafı yapıştır" seçeneği için; içerik okunmaz)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "photomunity/clipboard").setMethodCallHandler { call, result ->
             if (call.method == "hasImage") {

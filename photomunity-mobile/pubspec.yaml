@@ -1,7 +1,7 @@
 name: photomunity
 description: Photomunity — fotoğrafçılar için topluluk uygulaması.
 publish_to: none
-version: 1.0.1+31
+version: 1.0.2+32
 
 environment:
   sdk: ^3.9.0
@@ -16,6 +16,7 @@ dependencies:
   go_router: ^16.2.0
   dio: ^5.9.0
   flutter_secure_storage: ^9.2.4
+  package_info_plus: ^9.0.1 # Ayarlar: sürüm ve derleme numarası
   cached_network_image: ^3.4.1
   image_picker: ^1.2.0
   google_sign_in: ^7.2.0

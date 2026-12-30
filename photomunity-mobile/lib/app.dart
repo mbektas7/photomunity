@@ -3,9 +3,11 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/config.dart';
+import 'core/diagnostics.dart';
 import 'core/l10n.dart';
 import 'core/theme.dart';
 import 'router.dart';
+import 'widgets/crash_report_dialog.dart';
 import 'screens/call_screen.dart';
 import 'state/call_controller.dart';
 import 'state/providers.dart';
@@ -47,6 +49,11 @@ class PhotomunityApp extends ConsumerWidget {
       if (next == null || !next.showScreen || next.phase == CallPhase.ended) return;
       if (prev != null && prev.call.id == next.call.id && prev.showScreen) return;
       openCallScreen(router);
+    });
+    // Uygulama önceki kullanımda beklenmedik şekilde kapandıysa kaydı göster (Android, kapalı test)
+    ref.listen(crashReportProvider, (_, next) {
+      final report = next.asData?.value;
+      if (report != null) showCrashReport(router, report);
     });
     return MaterialApp.router(
       title: 'Photomunity',

@@ -1,4 +1,4 @@
-# Photomunity — Google Play yayın paketi (v1.0.1, derleme 31)
+# Photomunity — Google Play yayın paketi (v1.0.2, derleme 32)
 
 Paket adı: `app.photomunity.photomunity` · Ücretsiz · reklamsız · Pro aboneliği kapalı.
 Kişisel ve yeni hesap: üretime çıkmadan önce **en az 12 test kullanıcısıyla 14 gün kesintisiz kapalı test** şart.
