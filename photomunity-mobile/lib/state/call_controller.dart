@@ -144,6 +144,11 @@ class CallController extends Notifier<CallSession?> {
   /// iOS: CallKit'e (VoIP push ile) bildirilmiş aramalar.
   final _kitShown = <String>{};
 
+  /// Android: ön plan hizmeti başlatılan arama; [_ongoingConnected] görüşme açıldı olarak da işaretlendi.
+  String? _ongoingId;
+  bool _ongoingConnected = false;
+  Timer? _ongoingTimer;
+
   ApiClient get _api => ref.read(apiProvider);
   String? get _meId => ref.read(authProvider).asData?.value?.id;
   bool get _foreground {
@@ -283,6 +288,7 @@ class CallController extends Notifier<CallSession?> {
         if (s.phase == CallPhase.outgoing) {
           _ringTimer?.cancel();
           state = s.copyWith(call: c, phase: CallPhase.active, since: c.answeredAt ?? DateTime.now());
+          _syncOngoing();
         } else if (s.phase == CallPhase.incoming) {
           // Başka bir cihazda açıldı
           _finish('answered_elsewhere', quiet: true);
@@ -378,6 +384,7 @@ class CallController extends Notifier<CallSession?> {
     if (s != null && s.phase != CallPhase.ended && !s.showScreen && s.phase != CallPhase.incoming) {
       state = s.copyWith(showScreen: true);
     }
+    _syncOngoing();
     // Arka planda kapatılan kamera öne gelince geri açılır
     if (s != null && s.phase == CallPhase.active && s.video && s.camOn && s.localVideo == null) {
       _setCamera(true);
@@ -533,13 +540,60 @@ class CallController extends Notifier<CallSession?> {
     try {
       await AudioManager.instance.setSpeakerOutputPreferred(s.speakerOn);
     } catch (_) {}
+    if (_room != room) return; // izin sorulurken arama bitti
     final remoteHere = room.remoteParticipants.isNotEmpty;
     _update((s) {
       var n = s.copyWith(remoteJoined: remoteHere || s.remoteJoined);
       if (n.phase == CallPhase.connecting) n = n.copyWith(phase: CallPhase.active, since: s.since ?? DateTime.now());
       return n;
     });
-    if (state?.viaCallKit == true && !state!.outgoing) CallKit.connected(state!.call.id);
+    if (Platform.isAndroid && _foreground) {
+      _syncOngoing();
+    } else if (state?.viaCallKit == true && !state!.outgoing) {
+      CallKit.connected(state!.call.id);
+    }
+  }
+
+  /// Android: odaya bağlı aramayı ön plan hizmetiyle eşitler (giden, uygulama içinden ya da bildirimden kabul edilen).
+  /// Mikrofon/kamera türündeki hizmet yalnız uygulama öndeyken başlatılabilir; arkadaysa öne gelince denenir.
+  void _syncOngoing() {
+    final s = state;
+    if (!Platform.isAndroid || s == null || _room == null) return;
+    if (s.phase != CallPhase.outgoing && s.phase != CallPhase.active) return;
+    final id = s.call.id;
+    if (_ongoingId != id) {
+      if (_room!.connectionState != ConnectionState.connected || !_foreground) return;
+      _ongoingId = id;
+      _ongoingConnected = false;
+      _quiet.remove(id.toLowerCase());
+      CallKit.startOngoing(
+        CallKit.params(
+          id: id,
+          callerName: s.peer.displayName,
+          username: s.peer.username,
+          avatar: s.peer.avatarUrl,
+          video: s.video,
+          conversationId: s.call.conversationId,
+          tr: PlatformDispatcher.instance.locale.languageCode != 'en',
+        ),
+      );
+      // Eklenti aramayı kaydedene kadar "bağlandı" işareti yok sayılır
+      _ongoingTimer?.cancel();
+      _ongoingTimer = Timer(const Duration(seconds: 1), _syncOngoing);
+      return;
+    }
+    if (s.phase == CallPhase.active && !_ongoingConnected && _ongoingTimer?.isActive != true) {
+      _ongoingConnected = true;
+      CallKit.connected(id);
+    }
+  }
+
+  /// Hizmet başlarken kapatılan aramada eklenti kapatmayı kaçırabilir: bildirim takılı kalmasın diye yinelenir.
+  void _stopOngoing(String id) {
+    _ongoingTimer?.cancel();
+    if (_ongoingId != id) return;
+    _ongoingId = null;
+    Timer(const Duration(seconds: 2), () => _endKit(id));
   }
 
   void _update(CallSession Function(CallSession) f) {
@@ -698,6 +752,7 @@ class CallController extends Notifier<CallSession?> {
       remoteVideo: () => null,
     );
     _endKit(s.call.id);
+    _stopOngoing(s.call.id);
     await _leaveRoom();
     _clearTimer?.cancel();
     _clearTimer = Timer(Duration(milliseconds: quiet ? 600 : 1800), () {
@@ -713,6 +768,7 @@ class CallController extends Notifier<CallSession?> {
     if (s != null && s.phase != CallPhase.ended) {
       _api.post<dynamic>('/calls/${s.call.id}/end').catchError((_) => null);
       CallKit.end(s.call.id);
+      _stopOngoing(s.call.id);
     }
     _leaveRoom();
     try {

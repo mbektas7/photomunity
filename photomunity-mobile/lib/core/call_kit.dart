@@ -101,6 +101,15 @@ class CallKit {
     } catch (_) {}
   }
 
+  /// Android: süren arama bildirimi ve ön plan hizmeti; uygulama arka plana geçince mikrofon ve kamera
+  /// kesilmez. Hizmet o an verilmiş izinlere göre açılır, bu yüzden mikrofon/kamera açıldıktan sonra çağrılır.
+  static Future<void> startOngoing(CallKitParams p) async {
+    if (!supported || !Platform.isAndroid) return;
+    try {
+      await FlutterCallkitIncoming.startCall(p);
+    } catch (_) {}
+  }
+
   static Future<void> connected(String id) async {
     if (!supported) return;
     try {
