@@ -1,7 +1,7 @@
 name: photomunity
 description: Photomunity — fotoğrafçılar için topluluk uygulaması.
 publish_to: none
-version: 1.0.2+32
+version: 1.0.3+33
 
 environment:
   sdk: ^3.9.0
@@ -39,7 +39,9 @@ dependencies:
   path_provider: ^2.1.6
   qr: ^4.0.1
   audioplayers: ^6.8.1
-  livekit_client: ^2.14.0
+  # 2.14.0–2.15.x 32 bit Android'de (ör. Galaxy M10, A13) oda oluşturulurken çöküyor: livekit/client-sdk-flutter#1319.
+  # 2.16.0'da düzeldi ama tek bağlantı varsayılanı sunucumuzla denenmeden geçilmemeli.
+  livekit_client: 2.13.2
   flutter_callkit_incoming: ^3.1.6
   permission_handler: ^13.0.2
   pasteboard: ^0.6.2
