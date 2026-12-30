@@ -141,7 +141,7 @@ export function Header() {
 
   return (
     <header className={clsx("sticky top-0 z-20 bg-bg/90 backdrop-blur-md", sidebar && "md:hidden")}>
-      <div className="mx-auto flex h-[72px] max-w-[1440px] items-center gap-4 px-5 sm:px-6 lg:h-20 lg:px-10">
+      <div className="mx-auto flex h-[72px] max-w-[1440px] items-center gap-2 px-5 sm:gap-4 sm:px-6 lg:h-20 lg:px-10">
         <Link href={me ? "/feed" : "/"} aria-label="Photomunity" className="rounded-box">
           <Wordmark />
         </Link>
@@ -167,13 +167,14 @@ export function Header() {
           >
             <Search className="h-[21px] w-[21px]" strokeWidth={1.9} aria-hidden />
           </Link>
-          <LocaleSwitch className={me ? "max-md:hidden" : undefined} />
+          {/* Dar ekranda sığmaz: dil seçimi tanıtım sayfasının altında, kayıt bağlantısı giriş sayfasında da var */}
+          <LocaleSwitch className={me ? "max-md:hidden" : "max-sm:hidden"} />
           {!isLoading && !me && (
             <>
-              <Link href="/login" className={buttonClass("ghost", "px-3 sm:px-4")}>
+              <Link href="/login" className={buttonClass("ghost", "max-sm:!px-2.5 sm:px-4")}>
                 {t("login")}
               </Link>
-              <Link href="/register" className={buttonClass("primary", "px-4")}>
+              <Link href="/register" className={buttonClass("primary", "px-4 max-sm:hidden")}>
                 {t("register")}
               </Link>
             </>
